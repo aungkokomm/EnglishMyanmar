@@ -1,0 +1,7 @@
+# built
+target/
+dist/
+tools/__pycache__/
+# word data: built by tools/build_data.py or taken from others, kept out of git
+data/
+myordbok/
