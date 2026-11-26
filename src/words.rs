@@ -32,8 +32,8 @@ pub struct Written {
 
 /// What the detail pane shows of an entry.
 pub struct Details {
-    /// Pronunciation such as "/kòʊɴɡá/" (Myanmar entries, from Wiktionary); empty when
-    /// unknown, as on every English entry.
+    /// Pronunciation such as "/kòʊɴɡá/" (Myanmar entries, from Wiktionary) or "/ɡʊd/"
+    /// (English entries, from the CMU Pronouncing Dictionary); empty when unknown.
     pub pron: &'static str,
     pub senses: Vec<Sense>,
     /// WordNet synonyms by part of speech (English entries).
@@ -669,7 +669,7 @@ mod tests {
         // 43,586 from AKK, and 9,493 that only the written senses and word forms have
         assert_eq!(english.len(), 53_079);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
-        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 0, "no source gives English pronunciations");
+        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 28_314, "from the CMU Pronouncing Dictionary");
         assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 31_002);
         assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_361);
         assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 51_688);

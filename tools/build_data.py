@@ -10,6 +10,8 @@ Sources:
     myordbok/assets/task/define/*/*.json   English senses of Myanmar words (MyOrdbok)
     data/mymr/words                        Myanmar word list (mymr-lang-resources)
     data/akk/dictionary.db                 English to Myanmar (AKK)
+    data/cmudict/cmudict.dict              US pronunciations of English words (the CMU
+                                           Pronouncing Dictionary), turned into IPA
     data/wordnet/dict/                     WordNet 3.0 database, for definitions and synonyms
     data/kaikki.org-dictionary-Burmese.jsonl
                                            English Wiktionary's Burmese entries, as
@@ -25,7 +27,8 @@ The output is UTF-8 text, one record per line:
 
     M <tab> word                                       starts a Myanmar entry
     E <tab> headword                                   starts an English entry
-    P <tab> /pronunciation/                            of the Myanmar entry above (Wiktionary)
+    P <tab> /pronunciation/                            of the entry above: Myanmar from Wiktionary,
+                                                       English from the CMU Pronouncing Dictionary
     S <tab> pos <tab> label <tab> item|item [<tab> example|example]
                                                        a sense of the entry above
     D <tab> pos <tab> pattern <tab> labels <tab> item|item <tab> definition <tab> example <tab> Myanmar example
@@ -267,6 +270,65 @@ def wordnet_synonyms(dict_dir):
                         found.append(w)
             if found:
                 out[lemma].append((name, found[:MAX_SYNONYMS]))
+    return out
+
+
+# The CMU Pronouncing Dictionary's ARPAbet in IPA, as US learners' dictionaries write it.
+ARPABET = {
+    "AA": "ɑ", "AE": "æ", "AO": "ɔ", "AW": "aʊ", "AY": "aɪ", "EH": "ɛ", "EY": "eɪ", "IH": "ɪ", "IY": "i",
+    "OW": "oʊ", "OY": "ɔɪ", "UH": "ʊ", "UW": "u",
+    "B": "b", "CH": "tʃ", "D": "d", "DH": "ð", "F": "f", "G": "ɡ", "HH": "h", "JH": "dʒ", "K": "k", "L": "l",
+    "M": "m", "N": "n", "NG": "ŋ", "P": "p", "R": "r", "S": "s", "SH": "ʃ", "T": "t", "TH": "θ", "V": "v",
+    "W": "w", "Y": "j", "Z": "z", "ZH": "ʒ",
+}
+# The consonants that can start an English syllable together, where a stress mark goes before them.
+ONSETS = {tuple(o.split()) for o in (
+    "P L|P R|B L|B R|T R|D R|K L|K R|G L|G R|F L|F R|TH R|SH R|S P|S T|S K|S M|S N|S L|S W|T W|D W|K W|G W|"
+    "TH W|P Y|B Y|F Y|V Y|K Y|G Y|M Y|HH Y|S P L|S P R|S T R|S K R|S K W|S P Y|S K Y").split("|")}
+
+
+def ipa(phones):
+    """'AH0 B AW1 T' -> '/əˈbaʊt/': a stress mark before the stressed syllable (not on a word of one), the
+    unstressed AH and ER as ə and ɚ."""
+    phones = phones.split()
+    vowels = [i for i, p in enumerate(phones) if p[-1].isdigit()]
+    marks = {}
+    if len(vowels) > 1:
+        for n, i in enumerate(vowels):
+            if phones[i][-1] not in ("1", "2"):
+                continue
+            start = vowels[n - 1] + 1 if n else 0
+            cons = phones[start:i]
+            onset = 0 if n else len(cons)
+            if n:
+                for size in (3, 2, 1):
+                    if len(cons) >= size and (size == 1 and cons[-1] != "NG" or tuple(cons[-size:]) in ONSETS):
+                        onset = size
+                        break
+            marks[i - onset] = "ˈ" if phones[i][-1] == "1" else "ˌ"
+    out = []
+    for i, p in enumerate(phones):
+        out.append(marks.get(i, ""))
+        base, stress = (p[:-1], p[-1]) if p[-1].isdigit() else (p, "")
+        if base == "AH":
+            out.append("ʌ" if stress in ("1", "2") else "ə")
+        elif base == "ER":
+            out.append("ɝ" if stress in ("1", "2") else "ɚ")
+        else:
+            out.append(ARPABET.get(base, ""))
+    return "/" + "".join(out) + "/"
+
+
+def cmudict(path):
+    """English word in lower case -> its first pronunciation in IPA."""
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        word, phones = line.split(" ", 1)
+        if "(" not in word:
+            out.setdefault(word.lower(), ipa(phones))
     return out
 
 
@@ -664,9 +726,13 @@ def main():
 
     phrases = phrases_under([field(w) for _, w in english], zipf)
     antonyms = wordnet_antonyms(ROOT / "data/wordnet/dict")
-    with_synonyms = with_definitions = with_antonyms = with_phrases = 0
+    prons = cmudict(ROOT / "data/cmudict/cmudict.dict")
+    with_synonyms = with_definitions = with_antonyms = with_phrases = with_pron = 0
     for key, word in english:
         lines.append(f"E\t{field(word)}")
+        if key in prons:
+            lines.append(f"P\t{prons[key]}")
+            with_pron += 1
         lines.append(f"Z\t{round(zipf(field(word)) * 10)}")
         for (pos, pattern), items in entries[key]["senses"].items() if key in entries else []:
             lines.append(f"S\t{pos}\t{field(pattern)}\t{'|'.join(items)}")
@@ -693,7 +759,7 @@ def main():
     print(f"Wiktionary: {wiki_only} words have no other English, {new_words} words are new")
     print(f"SaiDict: {len(sai)} words, {sai_only} have no other English, {sai_new} words are new")
     print(f"Made of: {with_parts} of the {len(words) - with_english} words with no English show their parts")
-    print(f"English entries: {len(english)}, {with_definitions} with WordNet definitions, "
+    print(f"English entries: {len(english)}, {with_pron} with a pronunciation, {with_definitions} with WordNet definitions, "
           f"{with_synonyms} with WordNet synonyms, {with_antonyms} with WordNet opposites, "
           f"{with_phrases} with phrases")
     if written_lines:

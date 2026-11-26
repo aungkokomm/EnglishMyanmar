@@ -1,6 +1,6 @@
 [package]
 name = "english-myanmar-dictionary"
-version = "1.11.0"
+version = "1.12.0"
 edition = "2021"
 description = "English and Myanmar word lookup"
 license = "MIT"
@@ -15,6 +15,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

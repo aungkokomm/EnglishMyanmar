@@ -2,6 +2,7 @@
 
 //! English ⇄ Myanmar: type Myanmar or English, see the words and their meanings.
 
+mod speech;
 mod store;
 mod words;
 
@@ -55,6 +56,7 @@ const ICON_COPY: &str = "\u{E8C8}";
 const ICON_STAR: &str = "\u{E734}";
 const ICON_STARRED: &str = "\u{E735}";
 const ICON_PIN: &str = "\u{E718}";
+const ICON_SPEAK: &str = "\u{E767}";
 
 /// The heading over the written senses: AKK's meanings with English definitions and examples.
 const WRITTEN: &str = "Definitions";
@@ -139,6 +141,22 @@ const SOURCES: &[(&str, &str, &str, Option<&str>)] = &[
         "By Robyn Speer. Apache licence; its word data Creative Commons Attribution-ShareAlike licence (CC BY-SA 4.0).",
         Some("https://github.com/rspeer/wordfreq"),
     ),
+    (
+        "The CMU Pronouncing Dictionary",
+        "US pronunciations of English words, shown in IPA.",
+        "Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.",
+        Some("https://github.com/cmusphinx/cmudict"),
+    ),
+];
+
+/// The CMU Pronouncing Dictionary's licence asks for this in the documentation of every copy.
+const CMUDICT_LICENCE: &[&str] = &[
+    "Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.",
+    "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:",
+    "1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer. The contents of this file are deemed to be source code.",
+    "2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.",
+    "This work was supported in part by funding from the Defense Advanced Research Projects Agency, the Office of Naval Research and the National Science Foundation of the United States of America, and by member companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge the contributions of many volunteers to the expansion and improvement of this dictionary.",
+    "THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
 ];
 
 const MIT_LICENCE: &[&str] = &[
@@ -294,6 +312,8 @@ struct App {
     /// The selected row, mirrored from the list for the detail pane.
     selected: i32,
     status: Status,
+    /// Windows' voice, made the first time a word is read aloud.
+    voice: Option<speech::Voice>,
 }
 
 struct Layout {
@@ -905,13 +925,16 @@ impl App {
 
     /// The copy and star buttons beside the headword, in a detail pane `width`
     /// wide whose content starts at `top`.
-    fn detail_icons(&self, width: i32, top: i32) -> [RECT; 2] {
+    /// The copy and star buttons beside the word, and on an English word the one that reads it aloud
+    /// (empty on a Myanmar word, so nothing is there to click).
+    fn detail_icons(&self, width: i32, top: i32) -> [RECT; 3] {
         let english = self.entry_at(self.selected).is_some_and(|i| self.entries[i].kind == Kind::English);
         let line_h = if english { self.m.title_en_h } else { self.m.title_h };
         let (mid, size, right) = (top + self.detail_top() + line_h / 2, self.z(30), width - self.s(14));
         let star = rect(right - size, mid - size / 2, right, mid + size / 2);
         let copy = rect(star.left - self.s(4) - size, star.top, star.left - self.s(4), star.bottom);
-        [copy, star]
+        let speak = if english { rect(copy.left - self.s(4) - size, star.top, copy.left - self.s(4), star.bottom) } else { rect(copy.left, star.top, copy.left, star.bottom) };
+        [copy, star, speak]
     }
 
     /// `items` joined by `sep`, wrapped between `x` and `right` from `y`, each one a
@@ -993,7 +1016,11 @@ impl App {
         }
 
         y += section("Licences", y);
-        for (heading, licence) in [("AKK English-Myanmar Dictionary and MyOrdbok: MIT licence", MIT_LICENCE), ("WordNet 3.0 licence", WORDNET_LICENCE)] {
+        for (heading, licence) in [
+            ("AKK English-Myanmar Dictionary and MyOrdbok: MIT licence", MIT_LICENCE),
+            ("WordNet 3.0 licence", WORDNET_LICENCE),
+            ("The CMU Pronouncing Dictionary licence", CMUDICT_LICENCE),
+        ] {
             y += text(self.fonts.body, TEXT, heading, y) + self.s(4);
             for p in licence {
                 y += text(self.fonts.note, SECONDARY, p, y) + self.s(8);
@@ -1030,16 +1057,19 @@ impl App {
         let english = e.kind == Kind::English;
         let para = |s: &str, x: i32, y: i32| paragraph(hdc, s, x, y, right);
 
-        let [copy, star] = self.detail_icons(width, top);
+        let [copy, star, speak] = self.detail_icons(width, top);
         SelectObject(hdc, self.fonts.icon);
         SetTextColor(hdc, MUTED);
         draw_text(hdc, ICON_COPY, copy, DT_CENTER | DT_VCENTER);
+        if english {
+            draw_text(hdc, ICON_SPEAK, speak, DT_CENTER | DT_VCENTER);
+        }
         let starred = self.is_favourite(i);
         SetTextColor(hdc, if starred { STAR } else { MUTED });
         draw_text(hdc, if starred { ICON_STARRED } else { ICON_STAR }, star, DT_CENTER | DT_VCENTER);
 
         // The word, and its pronunciation after it when that fits on the line.
-        let title_right = copy.left - self.s(12);
+        let title_right = speak.left - self.s(12);
         SelectObject(hdc, if english { self.fonts.title_en } else { self.fonts.title });
         SetTextColor(hdc, TEXT);
         let mut tm: TEXTMETRICW = zeroed();
@@ -1050,14 +1080,14 @@ impl App {
             TextOutW(hdc, left, y, word[a..].as_ptr(), (b - a) as i32);
             y += tm.tmHeight;
         }
-        // After the word: its pronunciation, or how common an English word is.
-        let after = if !d.pron.is_empty() {
-            d.pron
-        } else if english && !e.word.contains(' ') {
-            how_common(e.common())
-        } else {
-            ""
+        // After the word: its pronunciation, and how common an English word is.
+        let common = if english && !e.word.contains(' ') { how_common(e.common()) } else { "" };
+        let after = match (d.pron, common) {
+            ("", c) => c.to_string(),
+            (p, "") => p.to_string(),
+            (p, c) => format!("{p}  \u{00B7}  {c}"),
         };
+        let after = after.as_str();
         if !after.is_empty() {
             let last_w = lines.last().map_or(0, |&(a, b)| extent(hdc, &word[a..b]));
             SelectObject(hdc, self.fonts.body);
@@ -1582,6 +1612,21 @@ unsafe fn set_clipboard(owner: HWND, text: &str) -> bool {
     ok
 }
 
+/// The speaker button: read the selected English word aloud with Windows' voice.
+unsafe fn speak_selected() {
+    let current = selection();
+    let Some(word) = with(|a| a.entry_at(current).map(|e| a.entries[e].word)).flatten() else { return };
+    let spoken = with(|a| {
+        if a.voice.is_none() {
+            a.voice = speech::Voice::new();
+        }
+        a.voice.as_ref().is_some_and(|v| v.speak(word))
+    });
+    if spoken != Some(true) {
+        tell(say("Windows has no voice to read it with"));
+    }
+}
+
 /// Enter or a click: copy the selected Myanmar word.
 unsafe fn copy_selected() {
     let Some((main, _, _)) = app_hwnds() else { return };
@@ -1865,7 +1910,8 @@ unsafe extern "system" fn detail_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let at = POINT { x: loword(lp as usize) as i16 as i32, y: hiword(lp as usize) as i16 as i32 };
             match detail_button(h, at) {
                 Some(0) => copy_selected(),
-                Some(_) => toggle_star(selection()),
+                Some(1) => toggle_star(selection()),
+                Some(_) => speak_selected(),
                 None => follow(at),
             }
             0
@@ -2217,6 +2263,7 @@ unsafe fn create(entries: Vec<Entry>, store: Store) -> HWND {
         rows: Vec::new(),
         selected: -1,
         status: say(""),
+        voice: None,
     };
     app.index_words();
     let (favourites, recent) = (std::mem::take(&mut app.favourites), std::mem::take(&mut app.recent));
@@ -2735,9 +2782,9 @@ mod tests {
             assert_eq!(with(|a| (a.about, a.selected)).unwrap(), (true, -1));
             let pages: Vec<&str> =
                 with(|a| a.spans.borrow().iter().filter_map(|s| if let Action::Open(u) = s.action { Some(u) } else { None }).collect()).unwrap();
-            assert_eq!(pages.len(), 6);
+            assert_eq!(pages.len(), 7);
             assert!(pages.iter().any(|p| p.contains("aungkokomm")) && pages.iter().any(|p| p.contains("myordbok")) && pages.iter().any(|p| p.contains("wordnet")));
-            assert!(pages.iter().any(|p| p.contains("wordfreq")));
+            assert!(pages.iter().any(|p| p.contains("wordfreq")) && pages.iter().any(|p| p.contains("cmudict")));
             assert!(pages.iter().any(|p| p.contains("kaikki")) && pages.iter().any(|p| p.contains("Rabbit")));
             for name in ["AKK", "MyOrdbok", "mymr-lang-resources", "WordNet", "wordfreq", "Wiktionary", "SaiDict"] {
                 assert!(SOURCES.iter().any(|s| s.0.contains(name)), "{name} is credited");
@@ -2792,8 +2839,13 @@ mod tests {
             type_text("good");
             let mut c: RECT = zeroed();
             GetClientRect(detail, &mut c);
-            let [copy, star] = with(|a| a.detail_icons(c.right, 0)).unwrap();
-            assert!(copy.right <= star.left && star.right <= c.right);
+            let [copy, star, speak] = with(|a| a.detail_icons(c.right, 0)).unwrap();
+            assert!(speak.left < speak.right && speak.right <= copy.left && copy.right <= star.left && star.right <= c.right);
+            // a Myanmar word has nothing to read aloud: no speaker to click
+            type_text("ဝမ်း");
+            let [_, _, none] = with(|a| a.detail_icons(c.right, 0)).unwrap();
+            assert_eq!(none.left, none.right);
+            type_text("good");
             SendMessageW(detail, WM_LBUTTONDOWN, 0, lparam((star.left + star.right) / 2, (star.top + star.bottom) / 2));
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "good\n");
             assert!(with(|a| a.is_favourite(a.entry_at(a.selected).unwrap())).unwrap());
