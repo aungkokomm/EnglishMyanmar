@@ -15,8 +15,19 @@ pub struct Sense {
     pub label: &'static str,
     /// Meanings in the other language.
     pub items: Vec<&'static str>,
-    /// Example sentences in English (Ornagai).
+    /// Example sentences in English (Ornagai, or a written sense's).
     pub examples: Vec<&'static str>,
+    /// A written sense (a D line): AKK's meanings with an English definition.
+    pub written: Option<Written>,
+}
+
+/// What a written sense adds to its Myanmar meanings.
+pub struct Written {
+    /// Labels such as "informal" or "UK"; often empty.
+    pub labels: &'static str,
+    pub definition: &'static str,
+    /// The example in Myanmar; the English one is the sense's example.
+    pub example_mm: &'static str,
 }
 
 /// What the detail pane shows of an entry.
@@ -84,7 +95,14 @@ impl Entry {
                 Some("S") => {
                     let (pos, label) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
                     let (items, examples) = (list(f.next()), list(f.next()));
-                    d.senses.push(Sense { pos, label, items, examples });
+                    d.senses.push(Sense { pos, label, items, examples, written: None });
+                }
+                Some("D") => {
+                    let (pos, label, labels) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    let items = list(f.next());
+                    let (definition, example, example_mm) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    let examples = if example.is_empty() { Vec::new() } else { vec![example] };
+                    d.senses.push(Sense { pos, label, items, examples, written: Some(Written { labels, definition, example_mm }) });
                 }
                 Some("Y") => {
                     let pos = f.next().unwrap_or("");
@@ -135,7 +153,8 @@ pub fn embedded() -> Vec<Entry> {
 
 /// Records, one per line, tab separated: `M word` or `E word` starts an entry,
 /// `P pron` gives its pronunciation, `S pos label items examples` adds a sense
-/// with items and examples joined by `|`, `Y pos words` adds synonyms, and
+/// with items and examples joined by `|`, `D pos pattern labels items definition
+/// example example_mm` a written sense, `Y pos words` adds synonyms, and
 /// `C part meanings` a word the entry is made of.
 pub fn load(text: &'static str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
@@ -586,15 +605,18 @@ mod tests {
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
         assert_eq!(myanmar.len(), 41_466);
         assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_321);
-        assert_eq!(english.len(), 124_045);
+        // 124,045 from AKK, Ornagai and WordNet, and 331 that only the written senses have
+        assert_eq!(english.len(), 124_376);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
         assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 105_838);
-        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 110_260);
+        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 113_073);
         assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 43_098);
+        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 40_393);
         for e in a {
             assert!(!e.word.is_empty());
             assert!(!e.word.contains('\u{200B}'), "{}", e.word);
-            assert!(e.details().senses.iter().all(|s| !s.items.is_empty()), "{}", e.word);
+            // a written sense always has its definition; a few have no Myanmar meaning that reads as one
+            assert!(e.details().senses.iter().all(|s| s.written.as_ref().map_or(!s.items.is_empty(), |w| !w.definition.is_empty())), "{}", e.word);
         }
     }
 
@@ -611,6 +633,29 @@ mod tests {
         assert_eq!(good.synonyms[0], ("adverb", vec!["well", "soundly"]));
         assert_eq!(items(&e[1]), vec!["face", "surface"]);
         assert_eq!(e[1].mm.as_deref().unwrap().terms, vec!["face".into(), "surface".into()]);
+
+        let e = load("E\tgood\nS\tadjective\t\tကောင်းသော\nD\tadjective\tat sth\tinformal\tတော်သော|ကျွမ်းသော\table to do something well\tShe is good at maths.\tသူ သင်္ချာ တော်တယ်။\n");
+        let senses = e[0].details().senses;
+        assert!(senses[0].written.is_none());
+        let s = &senses[1];
+        let w = s.written.as_ref().unwrap();
+        assert_eq!((s.pos, s.label, w.labels), ("adjective", "at sth", "informal"));
+        assert_eq!(s.items, vec!["တော်သော", "ကျွမ်းသော"]);
+        assert_eq!((w.definition, s.examples.clone(), w.example_mm), ("able to do something well", vec!["She is good at maths."], "သူ သင်္ချာ တော်တယ်။"));
+    }
+
+    #[test]
+    fn english_entries_carry_written_senses_after_akk() {
+        let senses = entry(Kind::English, "sibilant").details().senses;
+        let first = senses.iter().position(|s| s.written.is_some()).unwrap();
+        assert!(first > 0 && senses[..first].iter().all(|s| s.label.is_empty()), "after AKK's meanings");
+        assert!(senses[first..].iter().skip_while(|s| s.written.is_some()).all(|s| s.written.is_none()), "all together");
+        assert!(senses[first..].iter().any(|s| s.label == "Ornagai"), "before Ornagai's");
+        assert!(senses[first].written.as_ref().unwrap().definition.starts_with("hissing"));
+        assert!(senses[first].items.contains(&"ယင်းဗျည်းအက္ခရာ"), "a meaning as corrected in the review");
+        // a headword only the written senses have is an entry of its own
+        let week = entry(Kind::English, "this week").details();
+        assert!(!week.senses.is_empty() && week.senses.iter().all(|s| s.written.is_some()));
     }
 
     #[test]

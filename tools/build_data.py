@@ -18,6 +18,10 @@ Sources:
                                            extracted by kaikki.org (Wiktextract)
     data/saidict/mm-eng-saidict.tsv        Myanmar to English (SaiDict, from
                                            mymr-lang-resources), in Zawgyi: tools/zawgyi.py
+    data/new_work.txt                      AKK's meanings written out as senses with an English
+                                           definition and examples (optional): copy it from
+                                           New Dictionary Work, app_data/new_work.txt, which its
+                                           tools/export_app_data.py writes
 
 The output is UTF-8 text, one record per line:
 
@@ -26,6 +30,11 @@ The output is UTF-8 text, one record per line:
     P <tab> /pronunciation/                            of the entry above
     S <tab> pos <tab> label <tab> item|item [<tab> example|example]
                                                        a sense of the entry above
+    D <tab> pos <tab> pattern <tab> labels <tab> item|item <tab> definition <tab> example <tab> Myanmar example
+                                                       a written sense of the English entry above:
+                                                       its Myanmar meanings with an English definition,
+                                                       labels such as "informal", and an example in
+                                                       English and Myanmar (data/new_work.txt as it is)
     Y <tab> pos <tab> word|word                        WordNet synonyms of the English entry above
     C <tab> part <tab> meaning|meaning                 a word the Myanmar entry above, which has
                                                        no English, is made of, with its first meanings
@@ -33,8 +42,9 @@ The output is UTF-8 text, one record per line:
 A Myanmar entry's items are English; an English entry's items are Myanmar.
 label is a usage pattern such as "at sth/doing sth", or the source on the
 other sources' lines ("Ornagai", "WordNet", "Wiktionary", "SaiDict"), or empty.
-AKK's senses come first: it is the main source; then Ornagai's, then WordNet's
-English definitions, one line each, with their examples. On Myanmar entries,
+AKK's senses come first: it is the main source; then the written senses (D), then
+Ornagai's, then WordNet's English definitions, one line each, with their examples.
+A written sense's headword the other sources lack starts an English entry of its own. On Myanmar entries,
 MyOrdbok's come first, then Wiktionary's, one line a gloss, then what SaiDict
 adds.
 
@@ -54,6 +64,7 @@ from zawgyi import zg2uni
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "dictionary.txt"
+NEW_WORK = ROOT / "data" / "new_work.txt"
 
 ZERO_WIDTH = {chr(0x200B), chr(0x200C), chr(0x200D), chr(0xFEFF)}
 DIGIT_ZERO, LETTER_WA = chr(0x1040), chr(0x101D)
@@ -493,6 +504,22 @@ def parts_of(w, defined):
     return None
 
 
+def written_senses():
+    """English headword in lower case -> (spelling, D lines), from data/new_work.txt when it is there."""
+    out = collections.OrderedDict()
+    if not NEW_WORK.exists():
+        return out
+    key = None
+    for line in NEW_WORK.read_text(encoding="utf-8").splitlines():
+        t = line.split("\t")
+        if t[0] == "E":
+            key = t[1].lower()
+            out.setdefault(key, (t[1], []))
+        elif t[0] == "D" and key is not None:
+            out[key][1].append(line)
+    return out
+
+
 def reverse(entries, wordset):
     """Myanmar word -> [(pos, English headword)] from the English entries' meanings."""
     found = collections.defaultdict(list)
@@ -549,6 +576,8 @@ def main():
     reversed_ = reverse(entries, known)
     synonyms = wordnet_synonyms(ROOT / "data/wordnet/dict")
     definitions = wordnet_definitions(ROOT / "data/wordnet/dict")
+    written = written_senses()
+    written_lines = sum(len(d) for _, d in written.values())
 
     lines, first = [], {}
     with_english = wiki_only = sai_only = with_parts = 0
@@ -604,10 +633,16 @@ def main():
             lines.append(f"P\t{field(e['pron'])}")
             with_pron += 1
         has_examples = False
+        # the written senses go after AKK's, before Ornagai's
+        mine = written.pop(key, (None, []))[1]
         for (pos, label), sense in e["senses"].items():
+            if mine and label == "Ornagai":
+                lines += mine
+                mine = []
             examples = "|".join(sense["examples"])
             has_examples |= bool(examples)
             lines.append(f"S\t{pos}\t{field(label)}\t{'|'.join(sense['items'])}" + (f"\t{examples}" if examples else ""))
+        lines += mine
         with_examples += has_examples
         for pos, definition, examples in definitions.get(key, []):
             lines.append(f"S\t{pos}\tWordNet\t{definition}" + (f"\t{'|'.join(examples)}" if examples else ""))
@@ -616,6 +651,11 @@ def main():
         for pos, found in syn:
             lines.append(f"Y\t{pos}\t{'|'.join(field(x) for x in found)}")
         with_synonyms += bool(syn)
+    # written senses of headwords no other source has: entries of their own
+    new_entries = len(written)
+    for word, mine in written.values():
+        lines.append(f"E\t{word}")
+        lines += mine
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Myanmar words: {len(words)}, {with_english} with English "
           f"({len(myordbok)} from MyOrdbok, {len(reversed_)} from AKK and Ornagai turned around, "
@@ -626,6 +666,8 @@ def main():
     print(f"English entries: {len(entries)}, {with_pron} with pronunciation, "
           f"{with_examples} with examples, {with_definitions} with WordNet definitions, "
           f"{with_synonyms} with WordNet synonyms")
+    if written_lines:
+        print(f"Written senses: {written_lines} from {NEW_WORK.name}, {new_entries} of their headwords are new entries")
     print(f"Wrote {OUT} ({OUT.stat().st_size:,} bytes)")
 
 

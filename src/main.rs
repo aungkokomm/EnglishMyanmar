@@ -56,6 +56,9 @@ const ICON_STAR: &str = "\u{E734}";
 const ICON_STARRED: &str = "\u{E735}";
 const ICON_PIN: &str = "\u{E718}";
 
+/// The heading over the written senses: AKK's meanings with English definitions and examples.
+const WRITTEN: &str = "Definitions";
+
 const CLASS: &str = "EnglishMyanmarDictionary";
 const DETAIL_CLASS: &str = "EnglishMyanmarDictionaryDetail";
 /// The name was English Myanmar Dictionary until 1.7.0; CLASS, the mutex and the
@@ -93,6 +96,12 @@ const SOURCES: &[(&str, &str, &str, Option<&str>)] = &[
         "The main English to Myanmar meanings and usage patterns.",
         "MIT licence. Copyright (c) 2024 AKK Dictionary Team.",
         Some("https://github.com/aungkokomm/English-Myanmar-Dictionary-"),
+    ),
+    (
+        WRITTEN,
+        "AKK's meanings written out as senses, each with an English definition and an example in English and Myanmar, from the AKK dictionary's new work.",
+        "",
+        None,
     ),
     (
         "Ornagai V4",
@@ -500,7 +509,13 @@ fn is_note(item: &str) -> bool {
 /// The source a sense is labelled with, shown above it; empty for the main source,
 /// whose label is a usage pattern.
 fn source(sense: &words::Sense) -> &'static str {
-    if matches!(sense.label, "Ornagai" | "WordNet" | "Wiktionary" | "SaiDict") { sense.label } else { "" }
+    if sense.written.is_some() {
+        WRITTEN
+    } else if matches!(sense.label, "Ornagai" | "WordNet" | "Wiktionary" | "SaiDict") {
+        sense.label
+    } else {
+        ""
+    }
 }
 
 /// Shaped text on a baseline, clipped to `clip`.
@@ -983,8 +998,8 @@ impl App {
 
     /// The selected word in large type with its pronunciation and the copy and star
     /// buttons, then its meanings, numbered under each part of speech, each with its
-    /// usage pattern, notes and examples: AKK's or MyOrdbok's, then Ornagai's or
-    /// Wiktionary's, then synonyms.
+    /// usage pattern, notes and examples: AKK's or MyOrdbok's, then the written senses
+    /// with their definitions and examples, then Ornagai's or Wiktionary's, then synonyms.
     /// Drawn from `top` for a pane `width` wide; returns the height it takes.
     unsafe fn render_detail(&self, hdc: HDC, width: i32, top: i32) -> i32 {
         SetBkMode(hdc, TRANSPARENT as _);
@@ -1103,11 +1118,16 @@ impl App {
                 number = 0;
             }
             number += 1;
-            let pattern = if from.is_empty() { sense.label } else { "" };
+            // A written sense's usage pattern and labels share its first line: "at sth  ·  informal".
+            let pattern = match &sense.written {
+                Some(w) => [sense.label, w.labels].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  \u{00B7}  "),
+                None if from.is_empty() => sense.label.to_string(),
+                None => String::new(),
+            };
             if numbered {
                 let first_h = if !pattern.is_empty() {
                     self.m.label_h
-                } else if from == "WordNet" {
+                } else if from == "WordNet" || sense.items.is_empty() {
                     self.m.body_h
                 } else {
                     items_h
@@ -1120,7 +1140,7 @@ impl App {
             if !pattern.is_empty() {
                 SelectObject(hdc, self.fonts.label);
                 SetTextColor(hdc, SECONDARY);
-                ty += para(pattern, x, ty);
+                ty += para(&pattern, x, ty);
             }
             // Notes in brackets, such as where a word is used, go after the meanings.
             let (notes, meanings): (Vec<&str>, Vec<&str>) = sense.items.iter().partition(|i| is_note(i));
@@ -1142,12 +1162,37 @@ impl App {
                 SetTextColor(hdc, SECONDARY);
                 ty += para(&notes.join(comma), x, ty);
             }
-            SelectObject(hdc, self.fonts.label);
-            SetTextColor(hdc, SECONDARY);
-            for example in &sense.examples {
-                let h = para(example, x + self.s(12), ty + self.s(2));
-                fill(hdc, &rect(x, ty + self.s(4), x + self.s(2), ty + self.s(2) + h), BOX);
-                ty += h + self.s(2);
+            if let Some(w) = &sense.written {
+                // The English definition, then the example in English with its Myanmar under it.
+                SelectObject(hdc, self.fonts.body);
+                SetTextColor(hdc, TEXT);
+                if !w.definition.is_empty() {
+                    ty += para(w.definition, x, ty);
+                }
+                let en = sense.examples.first().copied().unwrap_or("");
+                if !en.is_empty() || !w.example_mm.is_empty() {
+                    let mut h = 0;
+                    SetTextColor(hdc, SECONDARY);
+                    if !en.is_empty() {
+                        SelectObject(hdc, self.fonts.label);
+                        h += para(en, x + self.s(12), ty + self.s(2));
+                    }
+                    if !w.example_mm.is_empty() {
+                        // at the meanings' size: any smaller, it reads smaller than the English above it
+                        SelectObject(hdc, self.fonts.body_mm);
+                        h += para(w.example_mm, x + self.s(12), ty + self.s(2) + h);
+                    }
+                    fill(hdc, &rect(x, ty + self.s(4), x + self.s(2), ty + self.s(2) + h), BOX);
+                    ty += h + self.s(2);
+                }
+            } else {
+                SelectObject(hdc, self.fonts.label);
+                SetTextColor(hdc, SECONDARY);
+                for example in &sense.examples {
+                    let h = para(example, x + self.s(12), ty + self.s(2));
+                    fill(hdc, &rect(x, ty + self.s(4), x + self.s(2), ty + self.s(2) + h), BOX);
+                    ty += h + self.s(2);
+                }
             }
             y = ty + self.s(8);
         }
@@ -2352,6 +2397,9 @@ mod tests {
                 ("17-tall-aa", "သက္ကရာဇ်"),
                 ("18-saidict", "ခြေသလုံး"),
                 ("19-wordnet", "zinnia"),
+                ("21-definitions", "sibilant"),
+                ("22-definitions-face", "face"),
+                ("23-definitions-only", "this week"),
                 ("20-made-of", "ပန်းရည်"),
                 ("13-wiktionary", "ကုန်ကား"),
                 ("14-wiktionary-letter", "က"),
