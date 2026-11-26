@@ -11,11 +11,11 @@ pub enum Kind {
 pub struct Sense {
     /// "noun", "verb" and so on; empty when the data doesn't say.
     pub pos: &'static str,
-    /// A usage pattern such as "at sth/doing sth", or "Ornagai" or "Wiktionary"; often empty.
+    /// A usage pattern such as "at sth/doing sth", or "WordNet" or "Wiktionary"; often empty.
     pub label: &'static str,
     /// Meanings in the other language.
     pub items: Vec<&'static str>,
-    /// Example sentences in English (Ornagai, or a written sense's).
+    /// Example sentences in English (WordNet's, or a written sense's).
     pub examples: Vec<&'static str>,
     /// A written sense (a D line): AKK's meanings with an English definition.
     pub written: Option<Written>,
@@ -32,8 +32,8 @@ pub struct Written {
 
 /// What the detail pane shows of an entry.
 pub struct Details {
-    /// Pronunciation such as "/ɡʊd/" (English entries) or "/kòʊɴɡá/" (Myanmar, from
-    /// Wiktionary); empty when unknown.
+    /// Pronunciation such as "/kòʊɴɡá/" (Myanmar entries, from Wiktionary); empty when
+    /// unknown, as on every English entry.
     pub pron: &'static str,
     pub senses: Vec<Sense>,
     /// WordNet synonyms by part of speech (English entries).
@@ -603,14 +603,14 @@ mod tests {
         let a = all();
         let myanmar: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::Myanmar).collect();
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
-        assert_eq!(myanmar.len(), 41_466);
-        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_321);
-        // 124,045 from AKK, Ornagai and WordNet, and 331 that only the written senses have
-        assert_eq!(english.len(), 124_376);
+        assert_eq!(myanmar.len(), 41_456);
+        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 25_987);
+        // 43,586 from AKK, and 2,400 that only the written senses have
+        assert_eq!(english.len(), 45_986);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
-        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 105_838);
-        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 113_073);
-        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 43_098);
+        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 0, "no source gives English pronunciations");
+        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 26_233);
+        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 21_787);
         assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 40_393);
         for e in a {
             assert!(!e.word.is_empty());
@@ -650,7 +650,7 @@ mod tests {
         let first = senses.iter().position(|s| s.written.is_some()).unwrap();
         assert!(first > 0 && senses[..first].iter().all(|s| s.label.is_empty()), "after AKK's meanings");
         assert!(senses[first..].iter().skip_while(|s| s.written.is_some()).all(|s| s.written.is_none()), "all together");
-        assert!(senses[first..].iter().any(|s| s.label == "Ornagai"), "before Ornagai's");
+        assert!(senses[first..].iter().any(|s| s.label == "WordNet"), "before WordNet's");
         assert!(senses[first].written.as_ref().unwrap().definition.starts_with("hissing"));
         assert!(senses[first].items.contains(&"ယင်းဗျည်းအက္ခရာ"), "a meaning as corrected in the review");
         // a headword only the written senses have is an entry of its own
@@ -659,13 +659,11 @@ mod tests {
     }
 
     #[test]
-    fn english_entries_carry_patterns_ornagai_and_synonyms() {
+    fn english_entries_carry_patterns_and_synonyms() {
         let good = entry(Kind::English, "good").details();
         assert_eq!(good.senses[0].items[0], "ကောင်းသော");
         assert!(good.senses.iter().any(|s| s.label == "at sth/doing sth"));
-        let ornagai = good.senses.iter().find(|s| s.label == "Ornagai").unwrap();
-        assert!(ornagai.examples.contains(&"She is a good student."));
-        assert_eq!(good.pron, "/ɡʊd/");
+        assert!(good.senses.iter().all(|s| s.label != "Ornagai"), "Ornagai is no longer a source");
         assert!(good.synonyms.iter().any(|(pos, words)| *pos == "adjective" && words.contains(&"estimable")));
     }
 
@@ -674,7 +672,6 @@ mod tests {
         let face = entry(Kind::Myanmar, "မျက်နှာ");
         assert!(items(face).contains(&"face"));
         assert_eq!(items(entry(Kind::Myanmar, "မျက်နှာကြက်")).first(), Some(&"ceiling"), "the word itself as the meaning ranks first");
-        assert!(all().iter().all(|e| e.word != "Buenos Aires"), "an empty Ornagai card gets nothing from the next one");
     }
 
     #[test]
@@ -719,7 +716,7 @@ mod tests {
     fn english_entries_carry_wordnet_definitions() {
         let good = entry(Kind::English, "good").details();
         let first = good.senses.iter().position(|s| s.label == "WordNet").unwrap();
-        assert!(good.senses[..first].iter().all(|s| s.label != "WordNet"), "after AKK's and Ornagai's meanings");
+        assert!(good.senses[..first].iter().all(|s| s.label != "WordNet"), "after AKK's meanings and the written senses");
         assert_eq!((good.senses[first].pos, good.senses[first].items.clone()), ("noun", vec!["benefit"]));
         assert_eq!(good.senses[first].examples, vec!["for your own good", "what's the good of worrying?"]);
         let verbs = |w: &str| entry(Kind::English, w).details().senses.iter().filter(|s| (s.label, s.pos) == ("WordNet", "verb")).count();

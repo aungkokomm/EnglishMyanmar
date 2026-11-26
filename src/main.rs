@@ -104,12 +104,6 @@ const SOURCES: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
-        "Ornagai V4",
-        "More English to Myanmar meanings, with pronunciations and example sentences, from the Ornagai V4 glossary for GoldenDict.",
-        "",
-        None,
-    ),
-    (
         "MyOrdbok",
         "Myanmar words and their English meanings.",
         "By khensolomon. MIT licence. Copyright (c) 2018.",
@@ -511,7 +505,7 @@ fn is_note(item: &str) -> bool {
 fn source(sense: &words::Sense) -> &'static str {
     if sense.written.is_some() {
         WRITTEN
-    } else if matches!(sense.label, "Ornagai" | "WordNet" | "Wiktionary" | "SaiDict") {
+    } else if matches!(sense.label, "WordNet" | "Wiktionary" | "SaiDict") {
         sense.label
     } else {
         ""
@@ -999,7 +993,7 @@ impl App {
     /// The selected word in large type with its pronunciation and the copy and star
     /// buttons, then its meanings, numbered under each part of speech, each with its
     /// usage pattern, notes and examples: AKK's or MyOrdbok's, then the written senses
-    /// with their definitions and examples, then Ornagai's or Wiktionary's, then synonyms.
+    /// with their definitions and examples, then WordNet's or Wiktionary's, then synonyms.
     /// Drawn from `top` for a pane `width` wide; returns the height it takes.
     unsafe fn render_detail(&self, hdc: HDC, width: i32, top: i32) -> i32 {
         SetBkMode(hdc, TRANSPARENT as _);
@@ -2682,7 +2676,7 @@ mod tests {
             assert_eq!(pages.len(), 5);
             assert!(pages.iter().any(|p| p.contains("aungkokomm")) && pages.iter().any(|p| p.contains("myordbok")) && pages.iter().any(|p| p.contains("wordnet")));
             assert!(pages.iter().any(|p| p.contains("kaikki")) && pages.iter().any(|p| p.contains("Rabbit")));
-            for name in ["AKK", "Ornagai", "MyOrdbok", "mymr-lang-resources", "WordNet", "Wiktionary", "SaiDict"] {
+            for name in ["AKK", "MyOrdbok", "mymr-lang-resources", "WordNet", "Wiktionary", "SaiDict"] {
                 assert!(SOURCES.iter().any(|s| s.0.contains(name)), "{name} is credited");
             }
             assert!(WORDNET_LICENCE.contains(&"WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved."));

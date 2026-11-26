@@ -10,8 +10,6 @@ Sources:
     myordbok/assets/task/define/*/*.json   English senses of Myanmar words (MyOrdbok)
     data/mymr/words                        Myanmar word list (mymr-lang-resources)
     data/akk/dictionary.db                 English to Myanmar (AKK)
-    data/ornagai/ornagai-v4.dsl            English to Myanmar with pronunciation and examples
-                                           (Ornagai V4, GoldenDict DSL)
     data/wordnet/dict/                     WordNet 3.0 database, for definitions and synonyms
     data/kaikki.org-dictionary-Burmese.jsonl
                                            English Wiktionary's Burmese entries, as
@@ -27,7 +25,7 @@ The output is UTF-8 text, one record per line:
 
     M <tab> word                                       starts a Myanmar entry
     E <tab> headword                                   starts an English entry
-    P <tab> /pronunciation/                            of the entry above
+    P <tab> /pronunciation/                            of the Myanmar entry above (Wiktionary)
     S <tab> pos <tab> label <tab> item|item [<tab> example|example]
                                                        a sense of the entry above
     D <tab> pos <tab> pattern <tab> labels <tab> item|item <tab> definition <tab> example <tab> Myanmar example
@@ -41,16 +39,16 @@ The output is UTF-8 text, one record per line:
 
 A Myanmar entry's items are English; an English entry's items are Myanmar.
 label is a usage pattern such as "at sth/doing sth", or the source on the
-other sources' lines ("Ornagai", "WordNet", "Wiktionary", "SaiDict"), or empty.
+other sources' lines ("WordNet", "Wiktionary", "SaiDict"), or empty.
 AKK's senses come first: it is the main source; then the written senses (D), then
-Ornagai's, then WordNet's English definitions, one line each, with their examples.
-A written sense's headword the other sources lack starts an English entry of its own. On Myanmar entries,
-MyOrdbok's come first, then Wiktionary's, one line a gloss, then what SaiDict
-adds.
+WordNet's English definitions, one line each, with their examples.
+A written sense's headword AKK lacks starts an English entry of its own.
+On Myanmar entries, MyOrdbok's come first, then Wiktionary's, one line a gloss,
+then what SaiDict adds.
 
 Myanmar words also get English from the English entries turned around: when
-AKK or Ornagai gives a Myanmar word (or its base without the adjective, verb
-or adverb ending) as a meaning, that word gets the English headword.
+AKK gives a Myanmar word (or its base without the adjective, verb or adverb
+ending) as a meaning, that word gets the English headword.
 """
 
 import collections
@@ -70,7 +68,7 @@ ZERO_WIDTH = {chr(0x200B), chr(0x200C), chr(0x200D), chr(0xFEFF)}
 DIGIT_ZERO, LETTER_WA = chr(0x1040), chr(0x101D)
 OTHER_DIGITS = {chr(c) for c in range(0x1041, 0x104A)}
 MYANMAR_COMMA, MYANMAR_STOP = chr(0x104A), chr(0x104B)
-# Endings the AKK and Ornagai meanings put on adjectives, verbs and adverbs.
+# Endings the AKK meanings put on adjectives, verbs and adverbs.
 ENDINGS = ["သော", "သည်", "စွာ"]
 MAX_SYNONYMS = 24
 MAX_REVERSED = 40
@@ -203,97 +201,23 @@ def myordbok_senses():
     return senses
 
 
-def ornagai_cards():
-    """(headwords, body lines) for each card of the GoldenDict DSL file. A blank
-    line ends a card, and a card with no body gives nothing: the file has empty
-    cards such as "Buenos Aires" right before full ones."""
-    heads, body = [], []
-    for line in (ROOT / "data/ornagai/ornagai-v4.dsl").read_text(encoding="utf-8-sig").splitlines():
-        if line.startswith("#"):
-            continue
-        if not line.strip():
-            if heads and body:
-                yield heads, body
-            heads, body = [], []
-        elif line[0].isspace():
-            body.append(line.strip())
-        elif not body:
-            heads.append(line.strip())
-        # An unindented line inside a body is a meaning that lost its indent: dropped.
-    if heads and body:
-        yield heads, body
-
-
-POS_LINE = re.compile(r"^([A-Za-z][A-Za-z ,/()]*?)(?:\s+(/.*/))?$")
-MEANING = re.compile(r"^\d+\.\s*(.*)$")
-
-
-def ornagai_senses(body):
-    """[{pos, ipa, items, examples}] from a card's lines: a part-of-speech line with
-    a pronunciation, a numbered meaning, then examples."""
-    senses = []
-    pos, ipa = "", ""
-    for line in body:
-        if line.startswith("Example:"):
-            if senses:
-                senses[-1]["examples"].append(field(line[len("Example:"):].strip()))
-            continue
-        m = MEANING.match(line)
-        if m:
-            meaning = field(clean(m.group(1))).rstrip(MYANMAR_STOP).strip()
-            if is_myanmar(meaning):
-                senses.append({"pos": pos, "ipa": ipa, "items": [meaning], "examples": []})
-            continue
-        m = POS_LINE.match(line)
-        if m:
-            pos = pos_name(m.group(1))
-            ipa = "/" + m.group(2).strip("/").strip() + "/" if m.group(2) else ""
-        else:
-            pos, ipa = "", ""
-    return senses
-
-
 def english_entries():
-    """Headword -> display form, pronunciation and senses: AKK's first, then Ornagai's."""
+    """Headword -> display form and senses, from AKK."""
     entries = collections.OrderedDict()
-
-    def same(item):
-        return re.sub(r"\s+", "", item).rstrip(MYANMAR_STOP)
-
-    def add(headword, pos, label, items, examples=()):
-        base, pattern = split_headword(headword)
-        key = base.lower()
-        e = entries.setdefault(key, {"word": base, "pron": "", "senses": collections.OrderedDict()})
-        # Ornagai only adds what AKK doesn't already say; AKK's own patterns may repeat.
-        if label == "Ornagai":
-            have = {same(i) for sense in e["senses"].values() for i in sense["items"]}
-            items = [i for i in items if same(i) not in have]
-        items = [i for i in items if i]
-        if not items:
-            return None
-        sense = e["senses"].setdefault((pos, label or pattern), {"items": [], "examples": []})
-        for item in items:
-            if item not in sense["items"]:
-                sense["items"].append(item)
-        for x in examples:
-            if x and x not in sense["examples"] and len(sense["examples"]) < MAX_EXAMPLES * 2:
-                sense["examples"].append(x)
-        return e
-
     db = sqlite3.connect(f"file:{ROOT / 'data/akk/dictionary.db'}?mode=ro", uri=True)
     for headword, pos, definition in db.execute("select display_headword, pos, definition from entries order by id"):
-        if headword and definition:
-            add(headword, pos_name(pos or ""), "", [field(clean(definition))])
-    akk = len(entries)
-
-    for heads, body in ornagai_cards():
-        for sense in ornagai_senses(body):
-            for h in heads:
-                add(h, sense["pos"], "Ornagai", sense["items"], sense["examples"][:MAX_EXAMPLES])
-                key = split_headword(h)[0].lower()
-                if key in entries and not entries[key]["pron"] and sense["ipa"]:
-                    entries[key]["pron"] = sense["ipa"]
-    print(f"English entries: {akk} from AKK, {len(entries) - akk} more from Ornagai V4")
+        if not headword or not definition:
+            continue
+        base, pattern = split_headword(headword)
+        e = entries.setdefault(base.lower(), {"word": base, "senses": collections.OrderedDict()})
+        item = field(clean(definition))
+        if not item:
+            continue
+        # AKK's own patterns may repeat.
+        items = e["senses"].setdefault((pos_name(pos or ""), pattern), [])
+        if item not in items:
+            items.append(item)
+    print(f"English entries: {len(entries)} from AKK")
     return entries
 
 
@@ -524,8 +448,8 @@ def reverse(entries, wordset):
     """Myanmar word -> [(pos, English headword)] from the English entries' meanings."""
     found = collections.defaultdict(list)
     for e in entries.values():
-        for (pos, _label), sense in e["senses"].items():
-            for item in sense["items"]:
+        for (pos, _label), items in e["senses"].items():
+            for item in items:
                 bare = re.sub(r"\([^)]*\)|\[[^\]]*\]|_", "", item)
                 whole = re.sub(r"\s+", "", bare)
                 for part in re.split(f"[{MYANMAR_COMMA}{MYANMAR_STOP},;]", bare):
@@ -566,7 +490,10 @@ def main():
             words.append(w)
             new_words += 1
     entries = english_entries()
-    sai = saidict(known, set(entries))
+    synonyms = wordnet_synonyms(ROOT / "data/wordnet/dict")
+    definitions = wordnet_definitions(ROOT / "data/wordnet/dict")
+    # SaiDict's meanings count as English when AKK or WordNet has their words
+    sai = saidict(known, set(entries) | set(definitions))
     sai_new = 0
     for w in sai:
         if w not in known:
@@ -574,8 +501,6 @@ def main():
             words.append(w)
             sai_new += 1
     reversed_ = reverse(entries, known)
-    synonyms = wordnet_synonyms(ROOT / "data/wordnet/dict")
-    definitions = wordnet_definitions(ROOT / "data/wordnet/dict")
     written = written_senses()
     written_lines = sum(len(d) for _, d in written.values())
 
@@ -626,24 +551,13 @@ def main():
         if parts:
             lines += [f"C\t{p}\t{'|'.join(first[p])}" for p in parts]
             with_parts += 1
-    with_synonyms = with_examples = with_pron = with_definitions = 0
+    with_synonyms = with_definitions = 0
     for key, e in entries.items():
         lines.append(f"E\t{field(e['word'])}")
-        if e["pron"]:
-            lines.append(f"P\t{field(e['pron'])}")
-            with_pron += 1
-        has_examples = False
-        # the written senses go after AKK's, before Ornagai's
-        mine = written.pop(key, (None, []))[1]
-        for (pos, label), sense in e["senses"].items():
-            if mine and label == "Ornagai":
-                lines += mine
-                mine = []
-            examples = "|".join(sense["examples"])
-            has_examples |= bool(examples)
-            lines.append(f"S\t{pos}\t{field(label)}\t{'|'.join(sense['items'])}" + (f"\t{examples}" if examples else ""))
-        lines += mine
-        with_examples += has_examples
+        for (pos, pattern), items in e["senses"].items():
+            lines.append(f"S\t{pos}\t{field(pattern)}\t{'|'.join(items)}")
+        # the written senses go after AKK's
+        lines += written.pop(key, (None, []))[1]
         for pos, definition, examples in definitions.get(key, []):
             lines.append(f"S\t{pos}\tWordNet\t{definition}" + (f"\t{'|'.join(examples)}" if examples else ""))
         with_definitions += key in definitions
@@ -658,13 +572,12 @@ def main():
         lines += mine
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Myanmar words: {len(words)}, {with_english} with English "
-          f"({len(myordbok)} from MyOrdbok, {len(reversed_)} from AKK and Ornagai turned around, "
+          f"({len(myordbok)} from MyOrdbok, {len(reversed_)} from AKK turned around, "
           f"{len(wiki)} from Wiktionary)")
     print(f"Wiktionary: {wiki_only} words have no other English, {new_words} words are new")
     print(f"SaiDict: {len(sai)} words, {sai_only} have no other English, {sai_new} words are new")
     print(f"Made of: {with_parts} of the {len(words) - with_english} words with no English show their parts")
-    print(f"English entries: {len(entries)}, {with_pron} with pronunciation, "
-          f"{with_examples} with examples, {with_definitions} with WordNet definitions, "
+    print(f"English entries: {len(entries)}, {with_definitions} with WordNet definitions, "
           f"{with_synonyms} with WordNet synonyms")
     if written_lines:
         print(f"Written senses: {written_lines} from {NEW_WORK.name}, {new_entries} of their headwords are new entries")
