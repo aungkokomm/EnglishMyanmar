@@ -33,6 +33,13 @@ The output is UTF-8 text, one record per line:
                                                        its Myanmar meanings with an English definition,
                                                        labels such as "informal", and an example in
                                                        English and Myanmar (data/new_work.txt as it is)
+    F <tab> pos <tab> kind <tab> headword <tab> item|item
+                                                       the English entry above is a form of headword
+                                                       ("past tense" of go), with its own Myanmar
+                                                       (data/new_work.txt as it is)
+    R <tab> pos <tab> English headword <tab> definition
+                                                       a written sense turned around: the Myanmar entry
+                                                       above is one of its Myanmar meanings
     Y <tab> pos <tab> word|word                        WordNet synonyms of the English entry above
     C <tab> part <tab> meaning|meaning                 a word the Myanmar entry above, which has
                                                        no English, is made of, with its first meanings
@@ -72,6 +79,8 @@ MYANMAR_COMMA, MYANMAR_STOP = chr(0x104A), chr(0x104B)
 ENDINGS = ["သော", "သည်", "စွာ"]
 MAX_SYNONYMS = 24
 MAX_REVERSED = 40
+# A Myanmar word's written senses turned around: English headwords with their definitions.
+MAX_WRITTEN_REVERSED = 12
 MAX_EXAMPLES = 2
 # WordNet's definitions for one part of speech: "set" has 45 as a verb.
 MAX_DEFINITIONS = 12
@@ -429,7 +438,7 @@ def parts_of(w, defined):
 
 
 def written_senses():
-    """English headword in lower case -> (spelling, D lines), from data/new_work.txt when it is there."""
+    """English headword in lower case -> (spelling, D and F lines), from data/new_work.txt when it is there."""
     out = collections.OrderedDict()
     if not NEW_WORK.exists():
         return out
@@ -439,9 +448,46 @@ def written_senses():
         if t[0] == "E":
             key = t[1].lower()
             out.setdefault(key, (t[1], []))
-        elif t[0] == "D" and key is not None:
+        elif t[0] in ("D", "F") and key is not None:
             out[key][1].append(line)
     return out
+
+
+def myanmar_words_of(item, wordset):
+    """(score, word) for each Myanmar word of wordset a meaning gives: 0 the whole meaning, 1 a part of it,
+    2 a part without its adjective, verb or adverb ending."""
+    out = []
+    bare = re.sub(r"\([^)]*\)|\[[^\]]*\]|_", "", item)
+    whole = re.sub(r"\s+", "", bare)
+    for part in re.split(f"[{MYANMAR_COMMA}{MYANMAR_STOP},;]", bare):
+        part = re.sub(r"\s+", "", part)
+        if not part:
+            continue
+        candidates = [part] + [part[: -len(x)] for x in ENDINGS if part.endswith(x) and len(part) > len(x) + 1]
+        for rank, c in enumerate(candidates):
+            if c in wordset:
+                out.append((0 if c == whole else 1 if rank == 0 else 2, c))
+                break
+    return out
+
+
+def written_reversed(written, wordset):
+    """Myanmar word -> [(pos, English headword, definition)] from the written senses' Myanmar meanings,
+    the best matches first, at most MAX_WRITTEN_REVERSED."""
+    found = collections.defaultdict(list)
+    for word, lines in written.values():
+        for line in lines:
+            t = line.split("\t")
+            if t[0] != "D" or len(t) < 6 or not t[5]:
+                continue
+            for item in t[4].split("|"):
+                for score, c in myanmar_words_of(item, wordset):
+                    found[c].append((score, t[1], word, t[5]))
+    result = {}
+    for c, hits in found.items():
+        hits.sort(key=lambda h: h[0])
+        result[c] = list(dict.fromkeys((pos, english, definition) for _score, pos, english, definition in hits))[:MAX_WRITTEN_REVERSED]
+    return result
 
 
 def reverse(entries, wordset):
@@ -450,18 +496,8 @@ def reverse(entries, wordset):
     for e in entries.values():
         for (pos, _label), items in e["senses"].items():
             for item in items:
-                bare = re.sub(r"\([^)]*\)|\[[^\]]*\]|_", "", item)
-                whole = re.sub(r"\s+", "", bare)
-                for part in re.split(f"[{MYANMAR_COMMA}{MYANMAR_STOP},;]", bare):
-                    part = re.sub(r"\s+", "", part)
-                    if not part:
-                        continue
-                    candidates = [part] + [part[: -len(x)] for x in ENDINGS if part.endswith(x) and len(part) > len(x) + 1]
-                    for rank, c in enumerate(candidates):
-                        if c in wordset:
-                            score = 0 if c == whole else 1 if rank == 0 else 2
-                            found[c].append((score, pos, e["word"]))
-                            break
+                for score, c in myanmar_words_of(item, wordset):
+                    found[c].append((score, pos, e["word"]))
     result = {}
     for word, hits in found.items():
         hits.sort(key=lambda h: h[0])
@@ -503,6 +539,7 @@ def main():
     reversed_ = reverse(entries, known)
     written = written_senses()
     written_lines = sum(len(d) for _, d in written.values())
+    written_rev = written_reversed(written, known)
 
     lines, first = [], {}
     with_english = wiki_only = sai_only = with_parts = 0
@@ -524,6 +561,11 @@ def main():
         for pos, items in senses.items():
             block.append(f"S\t{pos}\t\t{'|'.join(field(i) for i in items)}")
             shown += items
+        # the written senses turned around: English headwords with their definitions
+        mine = written_rev.get(w, [])
+        for pos, english, definition in mine:
+            block.append(f"R\t{pos}\t{field(english)}\t{definition}")
+            shown.append(english)
         for pos, items in wiki.get(w, {"senses": []})["senses"]:
             block.append(f"S\t{pos}\tWiktionary\t{'|'.join(items)}")
             shown += items
@@ -541,9 +583,9 @@ def main():
         if shown:
             notes = lambda i: i.startswith("(") and i.endswith(")")
             first[w] = [field(i) for i in dict.fromkeys(shown) if not notes(i)][:PART_MEANINGS]
-        with_english += bool(senses) or w in wiki or added
-        wiki_only += not senses and w in wiki
-        sai_only += not senses and w not in wiki and added
+        with_english += bool(senses) or bool(mine) or w in wiki or added
+        wiki_only += not senses and not mine and w in wiki
+        sai_only += not senses and not mine and w not in wiki and added
     # A word with no English: the words with English it is made of.
     for w, block in blocks:
         lines += block
@@ -580,7 +622,8 @@ def main():
     print(f"English entries: {len(entries)}, {with_definitions} with WordNet definitions, "
           f"{with_synonyms} with WordNet synonyms")
     if written_lines:
-        print(f"Written senses: {written_lines} from {NEW_WORK.name}, {new_entries} of their headwords are new entries")
+        print(f"Written senses and word forms: {written_lines} lines from {NEW_WORK.name}, {new_entries} of their "
+              f"headwords are new entries; {len(written_rev)} Myanmar words get written senses turned around")
     print(f"Wrote {OUT} ({OUT.stat().st_size:,} bytes)")
 
 

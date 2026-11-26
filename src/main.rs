@@ -1060,7 +1060,26 @@ impl App {
         };
         // Sense numbers sit in a column of their own.
         let x = left + self.z(24);
-        if d.senses.is_empty() {
+        // A word form first: "past tense of go", go a link, then the form's own Myanmar.
+        for form in &d.forms {
+            y += self.s(14);
+            if !form.pos.is_empty() {
+                y += caption(form.pos, y) + self.s(4);
+            }
+            SelectObject(hdc, self.fonts.body);
+            SetTextColor(hdc, SECONDARY);
+            let prefix = utf16(&format!("{} of ", form.kind));
+            TextOutW(hdc, x, y, prefix.as_ptr(), prefix.len() as i32);
+            SetTextColor(hdc, TEXT);
+            let w = extent(hdc, &prefix);
+            y += self.links(hdc, &[form.headword], "", x + w, y, right, top, |h| Action::Search(h.to_string())).max(self.m.body_h);
+            if !form.items.is_empty() {
+                SelectObject(hdc, items_font);
+                y += self.links(hdc, &form.items, comma, x, y, right, top, |m| Action::Search(m.to_string()));
+            }
+            y += self.s(8);
+        }
+        if d.senses.is_empty() && d.forms.is_empty() {
             SelectObject(hdc, self.fonts.body);
             SetTextColor(hdc, MUTED);
             y += self.s(14) + para("No English meaning for this word yet.", left, y + self.s(14));
@@ -2394,6 +2413,9 @@ mod tests {
                 ("21-definitions", "sibilant"),
                 ("22-definitions-face", "face"),
                 ("23-definitions-only", "this week"),
+                ("24-form", "went"),
+                ("25-form-and-senses", "better"),
+                ("26-myanmar-definitions", "ရုပ်ရှင်ရုံ"),
                 ("20-made-of", "ပန်းရည်"),
                 ("13-wiktionary", "ကုန်ကား"),
                 ("14-wiktionary-letter", "က"),

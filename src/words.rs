@@ -41,6 +41,18 @@ pub struct Details {
     /// A Myanmar word with no English: the words it is made of, each with its
     /// first meanings (ပန်းရည် is ပန်း and ရည်).
     pub parts: Vec<(&'static str, Vec<&'static str>)>,
+    /// An English word form: went is the past tense of go.
+    pub forms: Vec<Form>,
+}
+
+/// What an English word is a form of (an F line).
+pub struct Form {
+    pub pos: &'static str,
+    /// "past tense", "plural", "comparative" and so on.
+    pub kind: &'static str,
+    pub headword: &'static str,
+    /// The form's own Myanmar meanings.
+    pub items: Vec<&'static str>,
 }
 
 /// Text is borrowed from the dictionary data, which lives as long as the app.
@@ -87,7 +99,7 @@ impl Entry {
     }
 
     pub fn details(&self) -> Details {
-        let mut d = Details { pron: "", senses: Vec::new(), synonyms: Vec::new(), parts: Vec::new() };
+        let mut d = Details { pron: "", senses: Vec::new(), synonyms: Vec::new(), parts: Vec::new(), forms: Vec::new() };
         for line in self.body.lines() {
             let mut f = line.split('\t');
             match f.next() {
@@ -103,6 +115,16 @@ impl Entry {
                     let (definition, example, example_mm) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
                     let examples = if example.is_empty() { Vec::new() } else { vec![example] };
                     d.senses.push(Sense { pos, label, items, examples, written: Some(Written { labels, definition, example_mm }) });
+                }
+                // a written sense turned around, on a Myanmar entry: its English headword and definition
+                Some("R") => {
+                    let (pos, english, definition) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    let written = Some(Written { labels: "", definition, example_mm: "" });
+                    d.senses.push(Sense { pos, label: "", items: vec![english], examples: Vec::new(), written });
+                }
+                Some("F") => {
+                    let (pos, kind, headword) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    d.forms.push(Form { pos, kind, headword, items: list(f.next()) });
                 }
                 Some("Y") => {
                     let pos = f.next().unwrap_or("");
@@ -154,8 +176,9 @@ pub fn embedded() -> Vec<Entry> {
 /// Records, one per line, tab separated: `M word` or `E word` starts an entry,
 /// `P pron` gives its pronunciation, `S pos label items examples` adds a sense
 /// with items and examples joined by `|`, `D pos pattern labels items definition
-/// example example_mm` a written sense, `Y pos words` adds synonyms, and
-/// `C part meanings` a word the entry is made of.
+/// example example_mm` a written sense, `R pos english definition` one turned around
+/// (Myanmar entries), `F pos kind headword items` a word form, `Y pos words` adds
+/// synonyms, and `C part meanings` a word the entry is made of.
 pub fn load(text: &'static str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     let (mut body_start, mut at) = (0, 0);
@@ -168,9 +191,15 @@ pub fn load(text: &'static str) -> Vec<Entry> {
             Some(record) => {
                 let Some(e) = entries.last_mut() else { continue };
                 e.body = &text[body_start..at];
-                if let (Some(keys), "S") = (e.mm.as_deref_mut(), record) {
-                    // After the part of speech and label.
-                    let items = f.nth(2).unwrap_or("").split('|').filter(|i| !i.is_empty());
+                if let Some(keys) = e.mm.as_deref_mut() {
+                    // A sense's items come after the part of speech and label; a turned-around one's
+                    // English headword after the part of speech.
+                    let items = match record {
+                        "S" => f.nth(2),
+                        "R" => f.nth(1),
+                        _ => None,
+                    };
+                    let items = items.unwrap_or("").split('|').filter(|i| !i.is_empty());
                     keys.terms.extend(items.map(|i| i.to_lowercase().into_boxed_str()));
                 }
                 continue;
@@ -604,14 +633,15 @@ mod tests {
         let myanmar: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::Myanmar).collect();
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
         assert_eq!(myanmar.len(), 41_456);
-        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 25_987);
-        // 43,586 from AKK, and 2,400 that only the written senses have
-        assert_eq!(english.len(), 45_986);
+        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_091);
+        // 43,586 from AKK, and 9,493 that only the written senses and word forms have
+        assert_eq!(english.len(), 53_079);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
         assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 0, "no source gives English pronunciations");
-        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 26_233);
+        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 30_173);
         assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 21_787);
-        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 40_393);
+        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 51_688);
+        assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_803);
         for e in a {
             assert!(!e.word.is_empty());
             assert!(!e.word.contains('\u{200B}'), "{}", e.word);
@@ -642,6 +672,30 @@ mod tests {
         assert_eq!((s.pos, s.label, w.labels), ("adjective", "at sth", "informal"));
         assert_eq!(s.items, vec!["တော်သော", "ကျွမ်းသော"]);
         assert_eq!((w.definition, s.examples.clone(), w.example_mm), ("able to do something well", vec!["She is good at maths."], "သူ သင်္ချာ တော်တယ်။"));
+
+        let e = load("E\twent\nF\tverb\tpast tense\tgo\tသွားခဲ့\nM\tရုပ်ရှင်ရုံ\nS\tnoun\t\tcinema\nR\tnoun\tcinema\ta theatre where films are shown\n");
+        let form = &e[0].details().forms[0];
+        assert_eq!((form.pos, form.kind, form.headword, form.items.clone()), ("verb", "past tense", "go", vec!["သွားခဲ့"]));
+        assert!(e[0].details().senses.is_empty());
+        let r = &e[1].details().senses[1];
+        assert_eq!((r.pos, r.items.clone(), r.written.as_ref().unwrap().definition), ("noun", vec!["cinema"], "a theatre where films are shown"));
+        assert_eq!(e[1].mm.as_deref().unwrap().terms, vec!["cinema".into(), "cinema".into()], "its English headword is found too");
+    }
+
+    #[test]
+    fn english_forms_point_to_their_headword() {
+        let went = entry(Kind::English, "went").details();
+        assert!(went.forms.iter().any(|f| (f.kind, f.headword) == ("past tense", "go")));
+        assert!(all().iter().any(|e| e.kind == Kind::English && e.word == "go"), "the headword is there to look up");
+    }
+
+    #[test]
+    fn myanmar_words_get_the_written_senses_turned_around() {
+        let senses = entry(Kind::Myanmar, "ရုပ်ရှင်ရုံ").details().senses;
+        let r = senses.iter().find(|s| s.written.is_some() && s.items == ["cinema"]).unwrap();
+        assert_eq!(r.written.as_ref().unwrap().definition, "a theatre where films are shown");
+        let first = senses.iter().position(|s| s.written.is_some()).unwrap();
+        assert!(senses[..first].iter().all(|s| s.label.is_empty()), "after MyOrdbok's and AKK's");
     }
 
     #[test]
