@@ -43,6 +43,10 @@ pub struct Details {
     pub parts: Vec<(&'static str, Vec<&'static str>)>,
     /// An English word form: went is the past tense of go.
     pub forms: Vec<Form>,
+    /// WordNet opposites by part of speech (English entries).
+    pub antonyms: Vec<(&'static str, Vec<&'static str>)>,
+    /// Headwords of more than one word with this one in them, the most common first.
+    pub phrases: Vec<&'static str>,
 }
 
 /// What an English word is a form of (an F line).
@@ -67,6 +71,8 @@ pub struct Entry {
     mm: Option<Box<Keys>>,
     /// English entries: the headword in lower case, when that differs from `word`.
     lower: Option<Box<str>>,
+    /// English entries: how common the word is, wordfreq's Zipf frequency times ten (0 unknown).
+    common: u8,
 }
 
 struct Keys {
@@ -86,20 +92,34 @@ impl Entry {
         let (mut key, mut at) = key(word);
         key.shrink_to_fit();
         at.shrink_to_fit();
-        Entry { kind: Kind::Myanmar, word, body: "", mm: Some(Box::new(Keys { key, at, terms: Vec::new() })), lower: None }
+        Entry { kind: Kind::Myanmar, word, body: "", mm: Some(Box::new(Keys { key, at, terms: Vec::new() })), lower: None, common: 0 }
     }
 
     fn english(word: &'static str) -> Entry {
         let lower = word.to_lowercase();
-        Entry { kind: Kind::English, word, body: "", mm: None, lower: (lower != word).then(|| lower.into_boxed_str()) }
+        Entry { kind: Kind::English, word, body: "", mm: None, lower: (lower != word).then(|| lower.into_boxed_str()), common: 0 }
     }
 
     fn lower(&self) -> &str {
         self.lower.as_deref().unwrap_or(self.word)
     }
 
+    /// How common an English word is, wordfreq's Zipf frequency times ten: 40 and up
+    /// is a very common word, under 20 a rare one, 0 unknown.
+    pub fn common(&self) -> u8 {
+        self.common
+    }
+
     pub fn details(&self) -> Details {
-        let mut d = Details { pron: "", senses: Vec::new(), synonyms: Vec::new(), parts: Vec::new(), forms: Vec::new() };
+        let mut d = Details {
+            pron: "",
+            senses: Vec::new(),
+            synonyms: Vec::new(),
+            parts: Vec::new(),
+            forms: Vec::new(),
+            antonyms: Vec::new(),
+            phrases: Vec::new(),
+        };
         for line in self.body.lines() {
             let mut f = line.split('\t');
             match f.next() {
@@ -130,6 +150,11 @@ impl Entry {
                     let pos = f.next().unwrap_or("");
                     d.synonyms.push((pos, list(f.next())));
                 }
+                Some("A") => {
+                    let pos = f.next().unwrap_or("");
+                    d.antonyms.push((pos, list(f.next())));
+                }
+                Some("W") => d.phrases = list(f.next()),
                 Some("C") => {
                     let part = f.next().unwrap_or("");
                     d.parts.push((part, list(f.next())));
@@ -177,8 +202,9 @@ pub fn embedded() -> Vec<Entry> {
 /// `P pron` gives its pronunciation, `S pos label items examples` adds a sense
 /// with items and examples joined by `|`, `D pos pattern labels items definition
 /// example example_mm` a written sense, `R pos english definition` one turned around
-/// (Myanmar entries), `F pos kind headword items` a word form, `Y pos words` adds
-/// synonyms, and `C part meanings` a word the entry is made of.
+/// (Myanmar entries), `F pos kind headword items` a word form, `Z number` how common
+/// the word is, `A pos words` opposites, `W phrases` the phrases with the word, `Y pos
+/// words` adds synonyms, and `C part meanings` a word the entry is made of.
 pub fn load(text: &'static str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     let (mut body_start, mut at) = (0, 0);
@@ -191,6 +217,9 @@ pub fn load(text: &'static str) -> Vec<Entry> {
             Some(record) => {
                 let Some(e) = entries.last_mut() else { continue };
                 e.body = &text[body_start..at];
+                if record == "Z" {
+                    e.common = f.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                }
                 if let Some(keys) = e.mm.as_deref_mut() {
                     // A sense's items come after the part of speech and label; a turned-around one's
                     // English headword after the part of speech.
@@ -395,13 +424,16 @@ fn english(entries: &[Entry], query: &str) -> Vec<Hit> {
     if q.is_empty() {
         return Vec::new();
     }
-    let mut headwords: Vec<(u8, usize, usize)> = Vec::new();
+    // headwords by how well they match, then a single word by how common it is (a phrase's number is only
+    // its rarest word's), then the shorter
+    let mut headwords: Vec<(u8, std::cmp::Reverse<u8>, usize, usize)> = Vec::new();
     let mut meanings: Vec<(u8, usize, usize)> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         match e.mm.as_deref() {
             None => {
                 if let Some(r) = rank(e.lower(), &q) {
-                    headwords.push((r, e.lower().len(), i));
+                    let common = if e.lower().contains(' ') { 0 } else { e.common };
+                    headwords.push((r, std::cmp::Reverse(common), e.lower().len(), i));
                 }
             }
             Some(m) => {
@@ -416,7 +448,7 @@ fn english(entries: &[Entry], query: &str) -> Vec<Hit> {
     meanings.sort();
     headwords
         .into_iter()
-        .map(|(_, _, i)| Hit { entry: i, group: Group::English, marks: Vec::new() })
+        .map(|(_, _, _, i)| Hit { entry: i, group: Group::English, marks: Vec::new() })
         .chain(meanings.into_iter().map(|(_, _, i)| Hit { entry: i, group: Group::Meaning, marks: Vec::new() }))
         .collect()
 }
@@ -638,10 +670,12 @@ mod tests {
         assert_eq!(english.len(), 53_079);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
         assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 0, "no source gives English pronunciations");
-        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 30_173);
-        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 21_787);
+        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 31_002);
+        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_361);
         assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 51_688);
         assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_803);
+        assert_eq!(details.iter().filter(|d| !d.antonyms.is_empty()).count(), 3_789);
+        assert_eq!(details.iter().filter(|d| !d.phrases.is_empty()).count(), 6_634);
         for e in a {
             assert!(!e.word.is_empty());
             assert!(!e.word.contains('\u{200B}'), "{}", e.word);
@@ -680,6 +714,22 @@ mod tests {
         let r = &e[1].details().senses[1];
         assert_eq!((r.pos, r.items.clone(), r.written.as_ref().unwrap().definition), ("noun", vec!["cinema"], "a theatre where films are shown"));
         assert_eq!(e[1].mm.as_deref().unwrap().terms, vec!["cinema".into(), "cinema".into()], "its English headword is found too");
+
+        let e = load("E\tgood\nZ\t61\nS\tadjective\t\tကောင်းသော\nA\tadjective\tbad|evil\nW\tfor good|as good as\n");
+        let good = e[0].details();
+        assert_eq!(e[0].common(), 61);
+        assert_eq!(good.antonyms, vec![("adjective", vec!["bad", "evil"])]);
+        assert_eq!(good.phrases, vec!["for good", "as good as"]);
+    }
+
+    #[test]
+    fn english_entries_carry_opposites_phrases_and_how_common_they_are() {
+        let good = entry(Kind::English, "good");
+        assert!(good.details().antonyms.iter().any(|(pos, words)| *pos == "adjective" && words.contains(&"bad")));
+        assert!(entry(Kind::English, "bay").details().phrases.contains(&"hold/keep sb/sth at bay"));
+        assert!(good.common() >= 60 && entry(Kind::English, "zinnia").common() < 30);
+        // the more common word first among those that match alike: take before taka
+        assert_eq!(first("tak", Group::English), Some("take"));
     }
 
     #[test]

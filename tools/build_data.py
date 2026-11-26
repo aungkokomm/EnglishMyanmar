@@ -1,7 +1,7 @@
 """Builds data/dictionary.txt, the word data the app embeds, from the sources in
 data/ and myordbok/.
 
-Usage, from the project folder:
+Usage, from the project folder (needs wordfreq: pip install wordfreq):
 
     python tools/build_data.py
 
@@ -40,6 +40,11 @@ The output is UTF-8 text, one record per line:
     R <tab> pos <tab> English headword <tab> definition
                                                        a written sense turned around: the Myanmar entry
                                                        above is one of its Myanmar meanings
+    Z <tab> number                                     how common the English entry above is: wordfreq's
+                                                       Zipf frequency times ten (0 unknown, 70 "the")
+    A <tab> pos <tab> word|word                        WordNet opposites of the English entry above
+    W <tab> phrase|phrase                              the headwords of more than one word with the
+                                                       English entry above in them, most common first
     Y <tab> pos <tab> word|word                        WordNet synonyms of the English entry above
     C <tab> part <tab> meaning|meaning                 a word the Myanmar entry above, which has
                                                        no English, is made of, with its first meanings
@@ -59,12 +64,14 @@ ending) as a meaning, that word gets the English headword.
 """
 
 import collections
+import functools
 import json
 import re
 import sqlite3
 import sys
 from pathlib import Path
 
+from wordfreq import zipf_frequency
 from zawgyi import zg2uni
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,6 +85,12 @@ MYANMAR_COMMA, MYANMAR_STOP = chr(0x104A), chr(0x104B)
 # Endings the AKK meanings put on adjectives, verbs and adverbs.
 ENDINGS = ["သော", "သည်", "စွာ"]
 MAX_SYNONYMS = 24
+# Under a word, the phrases with it: at most this many, the most common first. Small words and stand-ins
+# list none (of, up, the, sth): a phrase is listed under its other words.
+MAX_PHRASES = 60
+PHRASE_SKIP = {"sth", "sb", "sb's", "sth's", "one's", "oneself", "etc", "a", "an", "the", "of", "to", "in", "on", "at",
+               "for", "with", "by", "from", "into", "onto", "upon", "about", "over", "under", "off", "out", "up", "down",
+               "away", "back", "through", "around", "round", "and", "or", "but", "as", "be", "is", "it", "not", "no", "so"}
 MAX_REVERSED = 40
 # A Myanmar word's written senses turned around: English headwords with their definitions.
 MAX_WRITTEN_REVERSED = 12
@@ -255,6 +268,53 @@ def wordnet_synonyms(dict_dir):
             if found:
                 out[lemma].append((name, found[:MAX_SYNONYMS]))
     return out
+
+
+def wordnet_antonyms(dict_dir):
+    """lemma -> [(pos, [opposites])] from WordNet's antonym pointers, which join words, not synsets."""
+    out = collections.defaultdict(list)
+    for name, file in [("noun", "noun"), ("verb", "verb"), ("adjective", "adj"), ("adverb", "adv")]:
+        words_of, pointers = {}, []
+        for line in (dict_dir / f"data.{file}").read_text(encoding="latin-1").splitlines():
+            if line.startswith(" "):
+                continue
+            t = line.split()
+            count = int(t[3], 16)
+            words = [re.sub(r"\([a-z]+\)$", "", w).replace("_", " ") for w in t[4:4 + 2 * count:2]]
+            words_of[t[0]] = words
+            p = 4 + 2 * count
+            for k in range(int(t[p])):
+                symbol, offset, _pos, ends = t[p + 1 + 4 * k:p + 5 + 4 * k]
+                if symbol == "!":
+                    pointers.append((words, int(ends[:2], 16), offset, int(ends[2:], 16)))
+        found = collections.defaultdict(list)
+        for words, source, offset, target in pointers:
+            targets = words_of.get(offset, [])
+            if 0 < source <= len(words) and 0 < target <= len(targets) and targets[target - 1] not in found[words[source - 1].lower()]:
+                found[words[source - 1].lower()].append(targets[target - 1])
+        for lemma, opposites in found.items():
+            out[lemma].append((name, opposites[:MAX_SYNONYMS]))
+    return out
+
+
+def phrase_words(phrase):
+    """The words a phrase is listed under: hold/keep sb/sth at bay -> hold, keep, bay."""
+    out = []
+    for t in re.sub(r"[()\[\]/_…]", " ", phrase.lower().replace("’", "'")).split():
+        t = t.strip(",.;:!?\"'")
+        if t and t not in PHRASE_SKIP and t not in out:
+            out.append(t)
+    return out
+
+
+def phrases_under(words, zipf):
+    """Word in lower case -> the headwords of more than one word with it, the most common first."""
+    found = collections.defaultdict(set)
+    for w in words:
+        if " " in w:
+            for t in phrase_words(w):
+                found[t].add(w)
+    return {t: sorted(ps, key=lambda p: (-zipf(p), p.lower()))[:MAX_PHRASES] for t, ps in found.items()}
 
 
 def wordnet_definitions(dict_dir):
@@ -593,25 +653,39 @@ def main():
         if parts:
             lines += [f"C\t{p}\t{'|'.join(first[p])}" for p in parts]
             with_parts += 1
-    with_synonyms = with_definitions = 0
-    for key, e in entries.items():
-        lines.append(f"E\t{field(e['word'])}")
-        for (pos, pattern), items in e["senses"].items():
+    # AKK's English entries, then the headwords only the written senses have, as entries of their own
+    english = [(key, e["word"]) for key, e in entries.items()] + [(key, w) for key, (w, _) in written.items() if key not in entries]
+    new_entries = len(english) - len(entries)
+
+    @functools.lru_cache(maxsize=None)
+    def zipf(w):
+        """How common a headword is, its stand-ins (sth, one's) and brackets left out."""
+        return zipf_frequency(re.sub(r"\b(sth|sb|sb's|one's|oneself|etc)(?![\w'])|[/()]", " ", w), "en")
+
+    phrases = phrases_under([field(w) for _, w in english], zipf)
+    antonyms = wordnet_antonyms(ROOT / "data/wordnet/dict")
+    with_synonyms = with_definitions = with_antonyms = with_phrases = 0
+    for key, word in english:
+        lines.append(f"E\t{field(word)}")
+        lines.append(f"Z\t{round(zipf(field(word)) * 10)}")
+        for (pos, pattern), items in entries[key]["senses"].items() if key in entries else []:
             lines.append(f"S\t{pos}\t{field(pattern)}\t{'|'.join(items)}")
         # the written senses go after AKK's
-        lines += written.pop(key, (None, []))[1]
+        lines += written.get(key, (None, []))[1]
         for pos, definition, examples in definitions.get(key, []):
             lines.append(f"S\t{pos}\tWordNet\t{definition}" + (f"\t{'|'.join(examples)}" if examples else ""))
         with_definitions += key in definitions
+        for pos, found in antonyms.get(key, []):
+            lines.append(f"A\t{pos}\t{'|'.join(field(x) for x in found)}")
+        with_antonyms += key in antonyms
         syn = synonyms.get(key, [])
         for pos, found in syn:
             lines.append(f"Y\t{pos}\t{'|'.join(field(x) for x in found)}")
         with_synonyms += bool(syn)
-    # written senses of headwords no other source has: entries of their own
-    new_entries = len(written)
-    for word, mine in written.values():
-        lines.append(f"E\t{word}")
-        lines += mine
+        mine = [p for p in phrases.get(key, []) if p.lower() != key] if " " not in key else []
+        if mine:
+            lines.append(f"W\t{'|'.join(mine)}")
+            with_phrases += 1
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Myanmar words: {len(words)}, {with_english} with English "
           f"({len(myordbok)} from MyOrdbok, {len(reversed_)} from AKK turned around, "
@@ -619,8 +693,9 @@ def main():
     print(f"Wiktionary: {wiki_only} words have no other English, {new_words} words are new")
     print(f"SaiDict: {len(sai)} words, {sai_only} have no other English, {sai_new} words are new")
     print(f"Made of: {with_parts} of the {len(words) - with_english} words with no English show their parts")
-    print(f"English entries: {len(entries)}, {with_definitions} with WordNet definitions, "
-          f"{with_synonyms} with WordNet synonyms")
+    print(f"English entries: {len(english)}, {with_definitions} with WordNet definitions, "
+          f"{with_synonyms} with WordNet synonyms, {with_antonyms} with WordNet opposites, "
+          f"{with_phrases} with phrases")
     if written_lines:
         print(f"Written senses and word forms: {written_lines} lines from {NEW_WORK.name}, {new_entries} of their "
               f"headwords are new entries; {len(written_rev)} Myanmar words get written senses turned around")

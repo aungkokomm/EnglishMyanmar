@@ -129,9 +129,15 @@ const SOURCES: &[(&str, &str, &str, Option<&str>)] = &[
     ),
     (
         "WordNet 3.0",
-        "English definitions with examples, and synonyms.",
+        "English definitions with examples, synonyms and opposites.",
         "WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved.",
         Some("https://wordnet.princeton.edu"),
+    ),
+    (
+        "wordfreq",
+        "How common each English word is, which also orders the English search results.",
+        "By Robyn Speer. Apache licence; its word data Creative Commons Attribution-ShareAlike licence (CC BY-SA 4.0).",
+        Some("https://github.com/rspeer/wordfreq"),
     ),
 ];
 
@@ -498,6 +504,16 @@ fn is_note(item: &str) -> bool {
         }
     }
     item.starts_with('(') && item.ends_with(')')
+}
+
+/// How common an English word is, from wordfreq's Zipf frequency times ten.
+fn how_common(common: u8) -> &'static str {
+    match common {
+        40.. => "very common",
+        30..=39 => "common",
+        20..=29 => "less common",
+        _ => "rare",
+    }
 }
 
 /// The source a sense is labelled with, shown above it; empty for the main source,
@@ -1034,16 +1050,24 @@ impl App {
             TextOutW(hdc, left, y, word[a..].as_ptr(), (b - a) as i32);
             y += tm.tmHeight;
         }
-        if !d.pron.is_empty() {
+        // After the word: its pronunciation, or how common an English word is.
+        let after = if !d.pron.is_empty() {
+            d.pron
+        } else if english && !e.word.contains(' ') {
+            how_common(e.common())
+        } else {
+            ""
+        };
+        if !after.is_empty() {
             let last_w = lines.last().map_or(0, |&(a, b)| extent(hdc, &word[a..b]));
             SelectObject(hdc, self.fonts.body);
             SetTextColor(hdc, MUTED);
-            let pron = utf16(d.pron);
+            let pron = utf16(after);
             let x = left + last_w + self.s(12);
             if x + extent(hdc, &pron) <= title_right {
                 text_at(hdc, x, y - tm.tmHeight + tm.tmAscent, &pron, &rect(x, y - tm.tmHeight, title_right, y));
             } else {
-                y += para(d.pron, left, y);
+                y += para(after, left, y);
             }
         }
 
@@ -1210,15 +1234,18 @@ impl App {
             y = ty + self.s(8);
         }
 
-        if !d.synonyms.is_empty() {
+        for (name, groups) in [("Opposites", &d.antonyms), ("Synonyms", &d.synonyms)] {
+            if groups.is_empty() {
+                continue;
+            }
             y += self.s(10);
             divider(y);
             y += self.s(14);
-            y += caption("Synonyms", y) + self.s(4);
+            y += caption(name, y) + self.s(4);
             // The parts of speech in a column, the words beside them.
             SelectObject(hdc, self.fonts.caption);
-            let col = d.synonyms.iter().map(|(pos, _)| extent(hdc, &utf16(pos))).max().unwrap_or(0) + self.s(14);
-            for (pos, words) in &d.synonyms {
+            let col = groups.iter().map(|(pos, _)| extent(hdc, &utf16(pos))).max().unwrap_or(0) + self.s(14);
+            for (pos, words) in groups {
                 SelectObject(hdc, self.fonts.caption);
                 SetTextColor(hdc, MUTED);
                 draw_text(hdc, pos, rect(left, y, left + col, y + self.m.body_h), DT_LEFT | DT_VCENTER);
@@ -1226,6 +1253,16 @@ impl App {
                 SetTextColor(hdc, SECONDARY);
                 y += self.links(hdc, words, ", ", left + col, y, right, top, |w| Action::Search(w.to_string())) + self.s(6);
             }
+        }
+        if !d.phrases.is_empty() {
+            y += self.s(10);
+            divider(y);
+            y += self.s(14);
+            y += caption("Phrases", y) + self.s(4);
+            SelectObject(hdc, self.fonts.body);
+            SetTextColor(hdc, SECONDARY);
+            // a dot between them: a phrase may have commas of its own (as good, well, etc as the next man)
+            y += self.links(hdc, &d.phrases, "  \u{00B7}  ", left, y, right, top, |p| Action::Search(p.to_string()));
         }
         y + self.s(16) - top
     }
@@ -2416,6 +2453,8 @@ mod tests {
                 ("24-form", "went"),
                 ("25-form-and-senses", "better"),
                 ("26-myanmar-definitions", "ရုပ်ရှင်ရုံ"),
+                ("27-phrases", "bay"),
+                ("28-opposites", "far"),
                 ("20-made-of", "ပန်းရည်"),
                 ("13-wiktionary", "ကုန်ကား"),
                 ("14-wiktionary-letter", "က"),
@@ -2638,7 +2677,8 @@ mod tests {
             let alt_left = || SendMessageW(edit, WM_SYSKEYDOWN, VK_LEFT as usize, 1 << 29);
             type_text("good");
             step(1);
-            assert_eq!(selected_word().as_deref(), Some("good and"), "not the first match");
+            let picked = selected_word();
+            assert!(picked.is_some() && picked.as_deref() != Some("good"), "not the first match");
             click_first_meaning();
             let first = text_of(edit);
             assert_ne!(first, "good");
@@ -2648,7 +2688,7 @@ mod tests {
             alt_left();
             assert_eq!(text_of(edit), first);
             alt_left();
-            assert_eq!((text_of(edit).as_str(), selected_word().as_deref()), ("good", Some("good and")), "the word that was picked, not the first match");
+            assert_eq!((text_of(edit).as_str(), selected_word()), ("good", picked), "the word that was picked, not the first match");
             alt_left();
             assert_eq!(text_of(edit), "good", "nothing further back");
 
@@ -2695,10 +2735,11 @@ mod tests {
             assert_eq!(with(|a| (a.about, a.selected)).unwrap(), (true, -1));
             let pages: Vec<&str> =
                 with(|a| a.spans.borrow().iter().filter_map(|s| if let Action::Open(u) = s.action { Some(u) } else { None }).collect()).unwrap();
-            assert_eq!(pages.len(), 5);
+            assert_eq!(pages.len(), 6);
             assert!(pages.iter().any(|p| p.contains("aungkokomm")) && pages.iter().any(|p| p.contains("myordbok")) && pages.iter().any(|p| p.contains("wordnet")));
+            assert!(pages.iter().any(|p| p.contains("wordfreq")));
             assert!(pages.iter().any(|p| p.contains("kaikki")) && pages.iter().any(|p| p.contains("Rabbit")));
-            for name in ["AKK", "MyOrdbok", "mymr-lang-resources", "WordNet", "Wiktionary", "SaiDict"] {
+            for name in ["AKK", "MyOrdbok", "mymr-lang-resources", "WordNet", "wordfreq", "Wiktionary", "SaiDict"] {
                 assert!(SOURCES.iter().any(|s| s.0.contains(name)), "{name} is credited");
             }
             assert!(WORDNET_LICENCE.contains(&"WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved."));
