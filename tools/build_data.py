@@ -144,9 +144,17 @@ AA = re.compile("(?<!္)([က-အ])(ေ?)[ါာ]")
 ZAWGYI = re.compile("^[ေျြ]|[^က-ဪါ-ှ][ေျြ]|္(?![က-အ])|[ၠ-႗]")
 
 
+# misspellings of ကျွန်ုပ် in the sources: ု typed before ် shows a dotted circle
+KYUNOK = ("ကျွနု်ပ်", "ကျွနုပ်", "ကျွနိုပ်")
+
+
 def fix_aa(s):
     """ါ and ာ as the letter before them takes: older text, typed in the Zawgyi
-    days, mixes them up, ဓါး for ဓား and ဒါပော့ for ဒါပေါ့."""
+    days, mixes them up, ဓါး for ဓား and ဒါပော့ for ဒါပေါ့. Misspelled ကျွန်ုပ်
+    is put right too."""
+    for bad in KYUNOK:
+        s = s.replace(bad, "ကျွန်ုပ်")
+
     def run(m):
         r = m.group(0)
         if ZAWGYI.search(r):
