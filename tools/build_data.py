@@ -185,13 +185,73 @@ def fix_stacking(s):
     return s.replace("လမ္မော်", "လိမ္မော်")  # လမေဿမာှ, a typo for လိမ္မော် under the garbling
 
 
+# More of that conversion's damage, mostly in AKK:
+#  the lost mark as ္တ္zတ (z for ဇ) between English examples, and ္ for the space between English words
+LOST_MARK_Z = re.compile("္?တ္zတ")
+LATIN_VIRAMA = re.compile("(?<=[A-Za-z0-9.])္(?=[A-Za-z0-9])")
+#  marks typed before ္ in Zawgyi's order: ဣနြေ္ဒ for ဣန္ဒြေ, အိနိ္ဒယ for အိန္ဒိယ, ပုဂိ္ဂုလ် for ပုဂ္ဂိုလ်
+MARKS_BEFORE_STACK = re.compile("([က-အ])([ေိ-ူျ-ှ]+)္([က-အ])")
+MARK_ORDER = "ျြွှေိီုူ"
+#  kinzi typed after the letter it sits on: သကင်္ာ for သင်္ကာ, အကင်္ျီ and အကျ ငီ်္ for အင်္ကျီ, ခြသေင့်္ for ခြင်္သေ့
+#  (real kinzi has a letter after it and nothing inside it; a vowel may stand before it, as in the Pali လိင်္ဂ)
+KINZI_AFTER = re.compile("([က-အ])([ျ-ှ]*)([ေိ-ူ]*) ?င([ိ-ူ့]*)်္(?=([က-အ])?)")
+#  ်္ for ် under a letter: ဂျတ်္ဇ for ဂျတ်ဇ် (jazz), ရတ်္ဂဘီ for ရတ်ဂ်ဘီ (rugby)
+ASAT_STACKED = re.compile("(?<=[က-ဃစ-အ])်္([က-အ])")
+#  a space inside a word before its mark: တွင ်, သို ့, မ ှ, ငှ ာ (not after ါ or ာ: "သော ာလ" lost its က)
+SPACE_BEFORE_MARK = re.compile("(?<=[က-ဿိ-ှ]) (?=[ါ-ှ])")
+#  a mark typed twice (စသည််, စက္ကူူ), or in the wrong order
+DOUBLED_MARK = re.compile("([ါ-ှ])\\1+")
+MARK_SWAPS = {"ုိ": "ို", "ီု": "ို", "့်": "့်"}
+#  letters of an old font left in: kျီး for ကျီး, mီး for မီး, lူ for လူ, ကျ c့်ဝတ် for ကျင့်ဝတ်
+LEGACY_LETTERS = {"k": "က", "g": "ဂ", "c": "င", "S": "ဆ", "F": "ဋ", "m": "မ", "l": "လ", "q": "သ", "a": "ာ"}
+LEGACY = re.compile("(?:(?<=[က-ဿိ-ှ]) |(?<![^\\s|(\\u1000-\\u109F]))([kgcSFmlqa])(?=[ါ-ှ])")
+#  a meaning starting with its first letter's marks: ြေ မဖြူ for မြေဖြူ, ေဖြရှင်း for ဖြေရှင်း
+MARKS_FIRST = re.compile("(?:^|(?<=[\\t|]))([ျ-ှေ]+) ?([က-အ])([ျ-ှ]*)")
+#  and the rest by hand: a lost first letter, or a stray prefix (ာဒ၍ on 45 well- adjectives)
+GARBLED_START = re.compile("(?:^|(?<=[\\t|]))(ာဒ၍ ?|ီးနှောက်|ိုင်ဗာနက်|ီးပွားရေး|ျင်မြန်|ီးသန့်|ွဲ့တဲ့|ီလိုဆို|်ရုတ်တရက်|ှမြူ|ကီးထွား|ဖစ်ပေါ်)")
+START_FIXES = {"ီးနှောက်": "ဦးနှောက်", "ိုင်ဗာနက်": "ဆိုင်ဗာနက်", "ီးပွားရေး": "စီးပွားရေး", "ျင်မြန်": "လျင်မြန်",
+               "ီးသန့်": "သီးသန့်", "ွဲ့တဲ့": "ရွဲ့တဲ့", "ီလိုဆို": "ဒီလိုဆို", "်ရုတ်တရက်": "ရုတ်တရက်", "ှမြူ": "မြူ",
+               "ကီးထွား": "ကြီးထွား", "ဖစ်ပေါ်": "ဖြစ်ပေါ်"}  # these two lost their ြ to another headword's row
+GARBLED_TEXT = {"သော ာလ": "သော ကာလ", "oၼr": "or", "သကေင်္တ": "သင်္ကေတ", "ခြေင်္သ့": "ခြင်္သေ့", "အသေင်္ချယျ": "အသင်္ချေယျ"}
+
+
+def in_order(marks):
+    return "".join(sorted(marks, key=MARK_ORDER.index))
+
+
+def fix_garbled(s):
+    """fix_stacking, and the rest of the bad Zawgyi conversion's damage put right."""
+    s = fix_stacking(s)
+    if not any("က" <= c <= "႟" for c in s):
+        return s
+    for bad, good in GARBLED_TEXT.items():
+        s = s.replace(bad, good)
+    s = LATIN_VIRAMA.sub(" ", LOST_MARK_Z.sub(" ", s))
+    s = MARKS_BEFORE_STACK.sub(lambda m: m.group(1) + "္" + m.group(3) + in_order(m.group(2)), s)
+
+    def kinzi(m):
+        if m.group(5) and not m.group(4):
+            return m.group(0)
+        vowels = m.group(4).replace("့", "")
+        return "င်္" + m.group(1) + m.group(2) + in_order(m.group(3) + vowels) + ("့" if "့" in m.group(4) else "")
+    s = KINZI_AFTER.sub(kinzi, s)
+    s = ASAT_STACKED.sub(lambda m: "်" + m.group(1) + "်", s)
+    s = LEGACY.sub(lambda m: LEGACY_LETTERS[m.group(1)], s)
+    s = GARBLED_START.sub(lambda m: START_FIXES.get(m.group(1), ""), s)
+    s = MARKS_FIRST.sub(lambda m: m.group(2) + in_order(m.group(1) + m.group(3)), s)
+    s = DOUBLED_MARK.sub("\\1", SPACE_BEFORE_MARK.sub("", s))  # last: the rules above can double a mark
+    for bad, good in MARK_SWAPS.items():
+        s = s.replace(bad, good)
+    return s
+
+
 def fix_aa(s):
     """ါ and ာ as the letter before them takes: older text, typed in the Zawgyi
     days, mixes them up, ဓါး for ဓား and ဒါပော့ for ဒါပေါ့. Misspelled ကျွန်ုပ်
     is put right too."""
     for bad in KYUNOK:
         s = s.replace(bad, "ကျွန်ုပ်")
-    s = fix_stacking(s)
+    s = fix_garbled(s)
 
     def run(m):
         r = m.group(0)
@@ -276,18 +336,29 @@ def english_entries():
     """Headword -> display form and senses, from AKK."""
     entries = collections.OrderedDict()
     db = sqlite3.connect(f"file:{ROOT / 'data/akk/dictionary.db'}?mode=ro", uri=True)
+    rows = []
     for headword, pos, definition in db.execute("select display_headword, pos, definition from entries order by id"):
         if not headword or not definition:
             continue
         base, pattern = split_headword(headword)
-        e = entries.setdefault(base.lower(), {"word": base, "senses": collections.OrderedDict()})
         if definition.strip() == LOST_MARK and base.lower() in LOST_MARK_MEANING:
             definition = LOST_MARK_MEANING[base.lower()]
         item = field(clean(definition))
-        if not item:
+        sense = (base.lower(), pos_name(pos or ""), pattern)
+        last = rows[-1][2] if rows and rows[-1][1] == sense else None
+        # AKK split some words over two rows: ြ|ကိုတင် for ကြိုတင်, တ|ွဲသည် for တွဲသည်, အနက|် for အနက်
+        if last and (re.fullmatch("[ျ-ှေ]+", last) or re.fullmatch("[က-အ]", last) and re.match("[ါ-ှ]", item)):
+            rows[-1][2] = field(clean(last + item))
+        elif last and item == "်" and re.search("[က-အ]$", last):
+            rows[-1][2] = last + item
+        else:
+            rows.append([base, sense, item])
+    for base, (key, pos, pattern), item in rows:
+        e = entries.setdefault(key, {"word": base, "senses": collections.OrderedDict()})
+        if not item or re.fullmatch("[ါ-ှ]+", item):  # a mark alone (့, ံ) means nothing
             continue
         # AKK's own patterns may repeat.
-        items = e["senses"].setdefault((pos_name(pos or ""), pattern), [])
+        items = e["senses"].setdefault((pos, pattern), [])
         if item not in items:
             items.append(item)
     print(f"English entries: {len(entries)} from AKK")
@@ -619,7 +690,7 @@ def written_senses():
             key = t[1].lower()
             out.setdefault(key, (t[1], []))
         elif t[0] in ("D", "F") and key is not None:
-            line = fix_stacking(line)
+            line = fix_garbled(line)
             if t[0] == "D" and not line.split("\t")[4].strip():
                 continue  # its only meaning was the lost mark (best, billow, block: near duplicates)
             out[key][1].append(line)
