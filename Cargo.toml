@@ -1,6 +1,6 @@
 [package]
 name = "english-myanmar-dictionary"
-version = "1.13.6"
+version = "1.14.0"
 edition = "2021"
 description = "English and Myanmar word lookup"
 license = "MIT"

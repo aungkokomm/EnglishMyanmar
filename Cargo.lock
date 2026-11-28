@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "english-myanmar-dictionary"
-version = "1.13.6"
+version = "1.14.0"
 dependencies = [
  "embed-resource",
  "miniz_oxide",

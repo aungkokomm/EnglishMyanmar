@@ -80,6 +80,10 @@ const IDM_SMALLER: usize = 0x30;
 const IDM_DATA: usize = 0x40;
 const IDM_ABOUT: usize = 0x50;
 const TRAY_SHOW: i32 = 1;
+/// The detail pane's right-click menu.
+const COPY_MEANING: i32 = 1;
+const COPY_ALL: i32 = 2;
+const COPY_WORD: i32 = 3;
 const TRAY_EXIT: i32 = 2;
 const MK_CONTROL_KEY: usize = 0x0008;
 const MAX_RECENT: usize = 20;
@@ -286,6 +290,9 @@ struct App {
     about: bool,
     /// The detail pane's clickable things, as last drawn.
     spans: RefCell<Vec<Span>>,
+    /// Where each sense was last drawn, before scrolling: top, bottom and its index in the
+    /// entry's senses, for the right-click menu's "Copy this meaning".
+    sense_rows: RefCell<Vec<(i32, i32, usize)>>,
     /// The span under the pointer, underlined.
     hover: Option<usize>,
     /// Where each look-up from the detail pane came from: the search and the
@@ -546,6 +553,88 @@ fn source(sense: &words::Sense) -> &'static str {
     } else {
         ""
     }
+}
+
+/// The caption over a run of senses: their source and part of speech.
+fn group_name(from: &str, pos: &str) -> String {
+    match (from, pos) {
+        ("", pos) => pos.to_string(),
+        (from, "") => from.to_string(),
+        (from, pos) => format!("{from}  \u{00B7}  {pos}"),
+    }
+}
+
+/// A sense's usage pattern and labels, which share its first line: "at sth  ·  informal".
+fn sense_pattern(sense: &words::Sense) -> String {
+    match &sense.written {
+        Some(w) => [sense.label, w.labels].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  \u{00B7}  "),
+        None if source(sense).is_empty() => sense.label.to_string(),
+        None => String::new(),
+    }
+}
+
+/// A sense as plain text, a line for each thing the detail pane shows of it: its pattern,
+/// meanings, notes, definition and examples.
+fn sense_lines(sense: &words::Sense, english: bool) -> Vec<String> {
+    let comma = if english { "\u{104A} " } else { ", " };
+    let (notes, meanings): (Vec<&str>, Vec<&str>) = sense.items.iter().partition(|i| is_note(i));
+    let mut lines = vec![sense_pattern(sense), meanings.join(if source(sense) == "WordNet" { "; " } else { comma }), notes.join(comma)];
+    match &sense.written {
+        Some(w) => lines.extend([w.definition, sense.examples.first().copied().unwrap_or(""), w.example_mm].map(String::from)),
+        None => lines.extend(sense.examples.iter().map(|s| s.to_string())),
+    }
+    lines.retain(|l| !l.is_empty());
+    lines
+}
+
+/// An entry as plain text for the clipboard, laid out as the detail pane shows it: the word and
+/// its pronunciation, its word forms, its senses numbered under each part of speech, then its
+/// opposites and synonyms.
+fn entry_text(word: &str, english: bool, d: &words::Details) -> String {
+    let comma = if english { "\u{104A} " } else { ", " };
+    let mut out = vec![if d.pron.is_empty() { word.to_string() } else { format!("{word}  {}", d.pron) }];
+    for form in &d.forms {
+        out.push(String::new());
+        if !form.pos.is_empty() {
+            out.push(form.pos.to_string());
+        }
+        out.push(format!("{} of {}", form.kind, form.headword));
+        if !form.items.is_empty() {
+            out.push(form.items.join(comma));
+        }
+    }
+    let mut group = None;
+    let (mut number, mut numbered) = (0, false);
+    for (k, sense) in d.senses.iter().enumerate() {
+        let from = source(sense);
+        if group != Some((from, sense.pos)) {
+            let same = |s: &&words::Sense| (source(s), s.pos) == (from, sense.pos);
+            numbered = d.senses[k..].iter().take_while(same).count() > 1;
+            out.push(String::new());
+            let name = group_name(from, sense.pos);
+            if !name.is_empty() {
+                out.push(name);
+            }
+            group = Some((from, sense.pos));
+            number = 0;
+        }
+        number += 1;
+        for (n, line) in sense_lines(sense, english).into_iter().enumerate() {
+            out.push(match (numbered, n) {
+                (true, 0) => format!("{number}. {line}"),
+                (true, _) => format!("   {line}"),
+                (false, _) => line,
+            });
+        }
+    }
+    for (name, groups) in [("Opposites", &d.antonyms), ("Synonyms", &d.synonyms)] {
+        if !groups.is_empty() {
+            out.push(String::new());
+            out.push(name.to_string());
+            out.extend(groups.iter().map(|(pos, words)| format!("{pos}: {}", words.join(", "))));
+        }
+    }
+    out.join("\r\n")
 }
 
 /// Shaped text on a baseline, clipped to `clip`.
@@ -836,6 +925,12 @@ impl App {
         self.spans.borrow().iter().position(|s| s.rects.iter().any(inside))
     }
 
+    /// The sense drawn at `at` in the detail pane's client area: its index in the entry's senses.
+    fn sense_at(&self, at: POINT) -> Option<usize> {
+        let y = at.y + self.detail_scroll;
+        self.sense_rows.borrow().iter().find(|&&(a, b, _)| (a..b).contains(&y)).map(|&(_, _, k)| k)
+    }
+
     fn toggle_favourite(&mut self, entry: usize) -> Status {
         let word = self.entries[entry].word.to_string();
         let starred = match self.favourites.iter().position(|w| *w == word) {
@@ -995,7 +1090,7 @@ impl App {
         };
         y += text(self.fonts.title_en, TEXT, TITLE, y);
         y += text(self.fonts.body, MUTED, &format!("Version {}", env!("CARGO_PKG_VERSION")), y) + self.s(8);
-        let help = "Type English or Myanmar. Click a meaning or a synonym to look it up, and Alt+Left to go back. Enter copies the word and Ctrl+D stars it.";
+        let help = "Type English or Myanmar. Click a meaning or a synonym to look it up, and Alt+Left to go back. Enter copies the word, the copy button the whole entry, and a right-click one meaning. Ctrl+D stars the word.";
         y += text(self.fonts.body, SECONDARY, help, y);
 
         y += section("Sources", y);
@@ -1041,6 +1136,7 @@ impl App {
     unsafe fn render_detail(&self, hdc: HDC, width: i32, top: i32) -> i32 {
         SetBkMode(hdc, TRANSPARENT as _);
         self.spans.borrow_mut().clear();
+        self.sense_rows.borrow_mut().clear();
         if self.about {
             return self.render_about(hdc, width, top);
         }
@@ -1173,11 +1269,7 @@ impl App {
                     divider(y);
                 }
                 y += self.s(14);
-                let name = match (from, sense.pos) {
-                    ("", pos) => pos.to_string(),
-                    (from, "") => from.to_string(),
-                    (from, pos) => format!("{from}  \u{00B7}  {pos}"),
-                };
+                let name = group_name(from, sense.pos);
                 if !name.is_empty() {
                     y += caption(&name, y) + self.s(4);
                 }
@@ -1185,12 +1277,8 @@ impl App {
                 number = 0;
             }
             number += 1;
-            // A written sense's usage pattern and labels share its first line: "at sth  ·  informal".
-            let pattern = match &sense.written {
-                Some(w) => [sense.label, w.labels].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  \u{00B7}  "),
-                None if from.is_empty() => sense.label.to_string(),
-                None => String::new(),
-            };
+            let sense_top = y;
+            let pattern = sense_pattern(sense);
             if numbered {
                 let first_h = if !pattern.is_empty() {
                     self.m.label_h
@@ -1261,6 +1349,7 @@ impl App {
                     ty += h + self.s(2);
                 }
             }
+            self.sense_rows.borrow_mut().push((sense_top - top, ty + self.s(8) - top, k));
             y = ty + self.s(8);
         }
 
@@ -1627,7 +1716,7 @@ unsafe fn speak_selected() {
     }
 }
 
-/// Enter or a click: copy the selected Myanmar word.
+/// Enter, or the right-click menu: copy the selected word.
 unsafe fn copy_selected() {
     let Some((main, _, _)) = app_hwnds() else { return };
     let current = selection();
@@ -1637,6 +1726,56 @@ unsafe fn copy_selected() {
     if set_clipboard(main, &word) {
         let saved = with(|a| a.record_recent(entry).is_ok()).unwrap_or(false);
         tell(if saved { say_word("Copied ", &word) } else { say("Copied, but couldn't save recent words") });
+    }
+}
+
+/// The copy button: the selected word's whole entry as text. With `only`, one of its senses
+/// (from the right-click menu).
+unsafe fn copy_entry(only: Option<usize>) {
+    let Some((main, _, _)) = app_hwnds() else { return };
+    let current = selection();
+    let Some(Some((entry, word, text))) = with(|a| {
+        a.entry_at(current).map(|i| {
+            let e = &a.entries[i];
+            let (d, english) = (e.details(), e.kind == Kind::English);
+            let text = match only {
+                Some(k) => d.senses.get(k).map_or(String::new(), |s| sense_lines(s, english).join("\r\n")),
+                None => entry_text(e.word, english, &d),
+            };
+            (i, e.word, text)
+        })
+    }) else {
+        return;
+    };
+    if !text.is_empty() && set_clipboard(main, &text) {
+        let saved = with(|a| a.record_recent(entry).is_ok()).unwrap_or(false);
+        tell(match (saved, only) {
+            (false, _) => say("Copied, but couldn't save recent words"),
+            (true, Some(_)) => say_word("Copied a meaning of ", word),
+            (true, None) => say_word("Copied all of ", word),
+        });
+    }
+}
+
+/// A right-click in the detail pane at `screen`: a menu to copy the meaning there, the whole
+/// entry or the word.
+unsafe fn copy_menu(h: HWND, screen: POINT) {
+    let mut at = screen;
+    ScreenToClient(h, &mut at);
+    let Some(Some(sense)) = with(|a| (!a.about && a.entry_at(a.selected).is_some()).then(|| a.sense_at(at))) else { return };
+    let menu = CreatePopupMenu();
+    if sense.is_some() {
+        AppendMenuW(menu, MF_STRING, COPY_MEANING as usize, wide("Copy this meaning").as_ptr());
+    }
+    AppendMenuW(menu, MF_STRING, COPY_ALL as usize, wide("Copy all").as_ptr());
+    AppendMenuW(menu, MF_STRING, COPY_WORD as usize, wide("Copy the word\tEnter").as_ptr());
+    let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen.x, screen.y, 0, h, null());
+    DestroyMenu(menu);
+    match picked {
+        COPY_MEANING => copy_entry(sense),
+        COPY_ALL => copy_entry(None),
+        COPY_WORD => copy_selected(),
+        _ => {}
     }
 }
 
@@ -1909,7 +2048,7 @@ unsafe extern "system" fn detail_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_LBUTTONDOWN => {
             let at = POINT { x: loword(lp as usize) as i16 as i32, y: hiword(lp as usize) as i16 as i32 };
             match detail_button(h, at) {
-                Some(0) => copy_selected(),
+                Some(0) => copy_entry(None),
                 Some(1) => toggle_star(selection()),
                 Some(_) => speak_selected(),
                 None => follow(at),
@@ -1918,6 +2057,15 @@ unsafe extern "system" fn detail_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         // The second click of a double click: the first one already looked the word up.
         WM_LBUTTONDBLCLK => 0,
+        WM_CONTEXTMENU => {
+            let mut screen = POINT { x: loword(lp as usize) as i16 as i32, y: hiword(lp as usize) as i16 as i32 };
+            if (screen.x, screen.y) == (-1, -1) {
+                // from the keyboard: where the pointer is
+                GetCursorPos(&mut screen);
+            }
+            copy_menu(h, screen);
+            0
+        }
         WM_MOUSEMOVE => {
             let at = POINT { x: loword(lp as usize) as i16 as i32, y: hiword(lp as usize) as i16 as i32 };
             if with(|a| {
@@ -2245,6 +2393,7 @@ unsafe fn create(entries: Vec<Entry>, store: Store) -> HWND {
         detail_height: 0,
         about: false,
         spans: RefCell::new(Vec::new()),
+        sense_rows: RefCell::new(Vec::new()),
         hover: None,
         back: Vec::new(),
         dpi,
@@ -2703,6 +2852,27 @@ mod tests {
             assert_eq!(selected_word().as_deref(), Some("ပန်းရည်"));
             SendMessageW(detail, WM_LBUTTONDOWN, 0, middle(&span_rect("ရည်")));
             assert_eq!(selected_word().as_deref(), Some("ရည်"));
+            DestroyWindow(main);
+        }
+    }
+
+    #[test]
+    fn copy_gives_the_whole_entry_or_the_meaning_under_the_pointer() {
+        unsafe {
+            let main = create(words::embedded(), store::scratch("copy"));
+            type_text("well-oiled");
+            assert_eq!(selected_word().as_deref(), Some("well-oiled"));
+            let text = with(|a| a.entry_at(a.selected).map(|i| entry_text(a.entries[i].word, true, &a.entries[i].details())));
+            let text = text.flatten().unwrap();
+            for line in ["well-oiled", "1. ချောမွေ့စွာ လည်ပတ်နေသော၊ အဆင်ပြေချောမွေ့သော", "   (of an organization or system) running smoothly and efficiently", "3. informal", "   drunk", "   ပါတီပြီးခါနီးမှာ သူ တော်တော် အရက်မူးနေပြီ။"] {
+                assert!(text.lines().any(|l| l == line), "{line:?} in {text}");
+            }
+            // A right-click on a meaning offers to copy its sense.
+            let at = middle(&span_rect("ဆီလိမ်းထားသော"));
+            let k = with(|a| a.sense_at(POINT { x: loword(at as usize) as i16 as i32, y: hiword(at as usize) as i16 as i32 })).flatten().unwrap();
+            let lines = with(|a| sense_lines(&a.entries[a.entry_at(a.selected).unwrap()].details().senses[k], true)).unwrap();
+            assert_eq!(lines[0], "ဆီလိမ်းထားသော၊ ဆီထည့်ထားသော");
+            assert_eq!(lines[1], "covered or treated with oil so that it moves easily");
             DestroyWindow(main);
         }
     }
