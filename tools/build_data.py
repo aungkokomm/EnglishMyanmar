@@ -148,19 +148,24 @@ ZAWGYI = re.compile("^[ေျြ]|[^က-ဪါ-ှ][ေျြ]|္(?![က-အ])|
 KYUNOK = ("ကျွနု်ပ်", "ကျွနုပ်", "ကျွနိုပ်")
 # Text converted badly from Zawgyi left a stacked consonant as ဿ with its ေ moved in front: သကေဿငတ for
 # သင်္ကေတ (kinzi), သနေဿဓ for သန္ဓေ, ဣနြေဿဒ for ဣန္ဒြေ, "အန ဿတရာယ်" for အန္တရာယ်. Real words keep their ဿ
-# (ပြဿနာ, ဝိပဿနာ): none has ဿင, ေ before ဿ, or ဿ starting a word.
+# (ပြဿနာ, ဝိပဿနာ): none has ဿင, ေ before ဿ (but ဝေဿ), or ဿ starting a word.
 KINZI_GARBLED = re.compile("([က-အ])([ေျ-ှ]*)ဿင([ျ-ှ]*)")
-STACK_GARBLED = re.compile("([က-အ])([ျ-ှ]*)ေဿ([က-အ])")
+STACK_GARBLED = re.compile("([က-လသ-အ])([ျ-ှ]*)ေဿ([က-အ])")  # not ဝ: ဝေဿ, ဝေဿဘူ and ဝေဿန္တရာ are real
 SPLIT_GARBLED = re.compile("(?<=[က-အ]) ဿ(?=[က-အ])")
 GARBLED_WORDS = {"ကမေဿဘကမ္ဘာ": "ကမ္ဘာကမ္ဘာ", "ဂျတ်ဿဇ": "ဂျက်ဇ်", "ဖရွိုက်ဿဒ": "ဖရွိုက်ဒ်", "ပြဿိ": "ပြိဿ", "မနွဿ": "မနုဿ",
                  "ပဥဿစ": "ပဉ္စ", "ပဥဿဇ": "ပဉ္ဇ", "သနဿတာ": "သန္တာ", "စနြဿဒ": "စန္ဒြ", "ဝိဇဿ္ဇာ": "ဝိဇ္ဇာ"}
 # the same conversion wrote ှ for the asat after ါ and ာ, where ှ can never stand: ကြောှငြာ for ကြော်ငြာ
 ASAT_GARBLED = re.compile("(?<=[ါာ])ှ")
+# and ္ for ဿ: ဒ္နိကဗေဒ for ဒဿနိကဗေဒ (no word stacks န under ဒ), အလဟ္နေ for အလဟဿနေ
+LOST_GREAT_SA = {"ဒ္န": "ဒဿန", "အလဟ္န": "အလဟဿန", "ဝ္နေ္တရာ": "ဝေဿန္တရာ"}
 
 
 def fix_stacking(s):
     """The stacked consonants (and asats) that a bad Zawgyi conversion turned into ဿ (and ှ), put back."""
     s = ASAT_GARBLED.sub("်", s)
+    if "္န" in s:
+        for bad, good in LOST_GREAT_SA.items():
+            s = s.replace(bad, good)
     if "ဿ" not in s:
         return s
     for bad, good in GARBLED_WORDS.items():  # first: ကမေဿဘ would otherwise meet the ေ rule
