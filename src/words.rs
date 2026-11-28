@@ -665,7 +665,7 @@ mod tests {
         let myanmar: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::Myanmar).collect();
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
         assert_eq!(myanmar.len(), 41_454);
-        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_091);
+        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_093);
         // 43,586 from AKK, and 10,048 that only the written senses and word forms have
         assert_eq!(english.len(), 53_634);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();

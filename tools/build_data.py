@@ -146,6 +146,33 @@ ZAWGYI = re.compile("^[ေျြ]|[^က-ဪါ-ှ][ေျြ]|္(?![က-အ])|
 
 # misspellings of ကျွန်ုပ် in the sources: ု typed before ် shows a dotted circle
 KYUNOK = ("ကျွနု်ပ်", "ကျွနုပ်", "ကျွနိုပ်")
+# Text converted badly from Zawgyi left a stacked consonant as ဿ with its ေ moved in front: သကေဿငတ for
+# သင်္ကေတ (kinzi), သနေဿဓ for သန္ဓေ, ဣနြေဿဒ for ဣန္ဒြေ, "အန ဿတရာယ်" for အန္တရာယ်. Real words keep their ဿ
+# (ပြဿနာ, ဝိပဿနာ): none has ဿင, ေ before ဿ, or ဿ starting a word.
+KINZI_GARBLED = re.compile("([က-အ])([ေျ-ှ]*)ဿင([ျ-ှ]*)")
+STACK_GARBLED = re.compile("([က-အ])([ျ-ှ]*)ေဿ([က-အ])")
+SPLIT_GARBLED = re.compile("(?<=[က-အ]) ဿ(?=[က-အ])")
+GARBLED_WORDS = {"ကမေဿဘကမ္ဘာ": "ကမ္ဘာကမ္ဘာ", "ဂျတ်ဿဇ": "ဂျက်ဇ်", "ဖရွိုက်ဿဒ": "ဖရွိုက်ဒ်", "ပြဿိ": "ပြိဿ",
+                 "ပဥဿစ": "ပဉ္စ", "ပဥဿဇ": "ပဉ္ဇ", "သနဿတာ": "သန္တာ", "စနြဿဒ": "စန္ဒြ", "ဝိဇဿ္ဇာ": "ဝိဇ္ဇာ"}
+# the same conversion wrote ှ for the asat after ါ and ာ, where ှ can never stand: ကြောှငြာ for ကြော်ငြာ
+ASAT_GARBLED = re.compile("(?<=[ါာ])ှ")
+
+
+def fix_stacking(s):
+    """The stacked consonants (and asats) that a bad Zawgyi conversion turned into ဿ (and ှ), put back."""
+    s = ASAT_GARBLED.sub("်", s)
+    if "ဿ" not in s:
+        return s
+    for bad, good in GARBLED_WORDS.items():  # first: ကမေဿဘ would otherwise meet the ေ rule
+        s = s.replace(bad, good)
+
+    def kinzi(m):
+        medials = "".join(sorted(c for c in m.group(2) + m.group(3) if c != "ေ"))
+        return "င်္" + m.group(1) + medials + ("ေ" if "ေ" in m.group(2) else "")
+    s = KINZI_GARBLED.sub(kinzi, s)
+    s = STACK_GARBLED.sub(lambda m: m.group(1) + "္" + m.group(3) + m.group(2) + "ေ", s)
+    s = SPLIT_GARBLED.sub("္", s)
+    return s.replace("လမ္မော်", "လိမ္မော်")  # လမေဿမာှ, a typo for လိမ္မော် under the garbling
 
 
 def fix_aa(s):
@@ -154,6 +181,7 @@ def fix_aa(s):
     is put right too."""
     for bad in KYUNOK:
         s = s.replace(bad, "ကျွန်ုပ်")
+    s = fix_stacking(s)
 
     def run(m):
         r = m.group(0)
@@ -579,7 +607,7 @@ def written_senses():
             key = t[1].lower()
             out.setdefault(key, (t[1], []))
         elif t[0] in ("D", "F") and key is not None:
-            out[key][1].append(line)
+            out[key][1].append(fix_stacking(line))
     return out
 
 
