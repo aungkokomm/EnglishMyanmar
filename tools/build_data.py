@@ -302,6 +302,126 @@ def split_headword(h):
     return h, ""
 
 
+# AKK headwords put right where the rules in fix_headword can't: the word after a lost bracket, one
+# the rule would pick wrong, or a headword from an old font ("e®mpMu" pNsurveykpMu"" for survey).
+HEADWORD_FIXES = {
+    "sexual intercourse, intercourse) sex (with sb)": ("sex", "with sb"), "bail) out (of sth": ("bail out", "of sth"),
+    "damp) dampen sth": ("dampen", "sth"), "come round/around (to_) , come by)": ("come round", ""),
+    "come round (tosth) )": ("come round", "to sth"), "N) nitrogenous": ("nitrogen", ""), "Ni)": ("nickel", ""),
+    "disc, gramophone record)": ("record", ""), "grip, bobby pin)": ("hairgrip", ""), "elm tree)": ("elm", ""),
+    "plum tree)": ("plum", ""), "diesel engine)": ("diesel", ""), "bank statement)": ("statement", ""),
+    "gee gee whiz)": ("gee", ""), "smart alec smarty-pants, smart-arse)": ("smart alec", ""),
+    "shortcrust shortcrust pastry)": ("shortcrust", ""), "ticking-off tickings-off)": ("ticking-off", ""),
+    "until till)": ("until", ""), "versoos)": ("verso", ""), "demo-os)": ("demo", ""), "nullify-fied)": ("nullify", ""),
+    "weed)": ("wee", ""), "£]": ("pound", ""), "hem(o": ("haem", "(o)-"), "pale(o": ("palae", "(o)-"),
+    "infect(sb/ sth (with sth)": ("infect", "sb/sth (with sth)"), "pile (sth (up)": ("pile", "sth (up)"),
+    "(pressure of pressure (to do sth)": ("pressure", "to do sth"), "(packed, squashed": ("sardine", "packed like sardines"),
+    "meˆlée": ("mêlée", ""), "cå;piNsardine´es": ("sardine", ""), "e®mpMu\" pNsurveykpMu\"": ("survey", ""),
+    "ÂkM.KiucmO\" qNresolutioni™an\"": ("resolution", ""), "buckle down to sth qNbucklei™anK¥j": ("buckle down", "to sth"),
+    "v (-mm-)|wxw| chum up (withsb) (datedinfml)": ("chum up", "with sb"), "v (-mm-)|wxw| clam up": ("clam up", ""),
+    "(not in the continuous tenses)|wxw| consist in sth/doing sth": ("consist in", "sth/doing sth"),
+    "determination (to do sth) sit piuc;® Pt®Kc ;\" sitDatÂkM.Kiuc®Kc ;\" eKåc;ma®Kc ;\" qNdeterminationi™an \"":
+        ("determination", "to do sth"),
+    "press ahead/on (with sth) \" (Sklk ) Kr^;qutqutNxcqv \" qNpressi™anmp¥k Sklup qv \"": ("press ahead/on", "with sth"),
+    "(erx;A ^g¥sl¨m¥oi;Burc ' BurcmtiuÖf) el;eTac . (qiuÖ) ”tigMpNpyramidkpMu ' ”tigMpMu Ana;m ¥a;rxieqa "
+    "ek¥aktMu;m¥a;®Pc.“p^;eqa qK¥çoic ; g¨biman \" pirms \"": ("pyramid", ""),
+    "the Metropolitan Police n [ Gp ]": ("the Metropolitan Police", ""),
+}
+# "look up tsb", "walk intsth/sb": to and into that lost their o
+LOST_O = [(re.compile(r"\bt(sb|sth)\b"), r"to \1"), (re.compile(r"\bint(sb|sth)\b"), r"into \1")]
+# a grammar code in a headword: "quarters [pl]", "crudity [", "commencement [UCusu ]"
+GRAMMAR_CODE = re.compile(r"\s*\[[^\]]*(?:\]|$)")
+# a row whose headword is only the cut-off end of the row before's: "-iest)" after "catchy (-ier", "]", "] ~"
+HEADWORD_TAIL = re.compile(r"\]|\]\s*~.*|C?usu ?\]|\[C usu|\[Gp\]|-\w+\)")
+HEADWORD_MARKERS = {"sb", "sth", "sb's", "sth's"}
+
+
+def headword_key(s):
+    return re.sub(r"[\s-]", "", s.lower())
+
+
+@functools.cache
+def english_words():
+    """Single English words (WordNet's and the CMU Pronouncing Dictionary's), to split AKK's run-together
+    headwords; and the keys of WordNet's words and of every AKK headword with its brackets whole, to find
+    where a broken headword's word ends."""
+    words, known = set(), set()
+    db = sqlite3.connect(f"file:{ROOT / 'data/akk/dictionary.db'}?mode=ro", uri=True)
+    headwords = [h for h, in db.execute("select display_headword from entries")]
+    for f in ("noun", "verb", "adj", "adv"):
+        for line in (ROOT / f"data/wordnet/dict/index.{f}").read_text(encoding="latin-1").splitlines():
+            if not line.startswith(" "):
+                lemma = line.split()[0]
+                known.add(headword_key(lemma.replace("_", " ")))
+                if "_" not in lemma:
+                    words.add(lemma.lower())
+    for line in (ROOT / "data/cmudict/cmudict.dict").read_text(encoding="latin-1").splitlines():
+        w = re.sub(r"\(\d+\)$", "", line.split(" ")[0].lower())
+        if w.isalpha():
+            words.add(w)
+    for h in headwords:
+        if h and h.count("(") == h.count(")"):
+            known.add(headword_key(split_headword(h)[0]))
+    return words, known
+
+
+def unglue(token, words):
+    """'callsbin' -> 'call sb in': sb or sth run into the words around it, split where every piece is a
+    word; a real word (husband, asthma) stays."""
+    low = token.lower()
+    if low in words or not re.search("sb|sth", low):
+        return token
+    best = {0: (0, 0, [])}  # end -> (minus the sb and sth in it, pieces, the pieces), the most sb and sth first
+    for i in range(len(low)):
+        if i not in best:
+            continue
+        marks, n, pieces = best[i]
+        for j in range(i + 1, len(low) + 1):
+            mark = low[i:j] in HEADWORD_MARKERS
+            if mark or (j - i > 1 and low[i:j] in words):
+                cand = (marks - mark, n + 1, pieces + [token[i:j]])
+                if j not in best or cand[:2] < best[j][:2]:
+                    best[j] = cand
+    got = best.get(len(low))
+    return " ".join(got[2]) if got and got[0] else token
+
+
+def fix_headword(h):
+    """AKK's headword as (word, usage pattern), put right; None for a row whose headword is only the
+    cut-off end of the row before's."""
+    words, known = english_words()
+    h = " ".join(h.split())
+    if h in HEADWORD_FIXES:
+        return HEADWORD_FIXES[h]
+    if HEADWORD_TAIL.fullmatch(h):
+        return None
+    h = re.sub(r"\bhristmas", "Christmas", GRAMMAR_CODE.sub("", h)).strip().replace("´", "'")  # hristmas cake: its C went with a code
+    for lost, put in LOST_O:
+        h = lost.sub(put, h)
+    h = re.sub(r"[A-Za-z']+", lambda m: unglue(m.group(0), words), h)
+    depth, cut = 0, None
+    for k, c in enumerate(h):
+        depth += (c == "(") - (c == ")")
+        if depth < 0:
+            cut = k
+            break
+    if cut is None:
+        # a ")" lost at the end: "keep on (at sb) (about sb", "catchy (-ier" (its -iest) is the next row)
+        return split_headword(h.replace("(-ier", "(-ier,-iest") + ")" * depth if depth > 0 else h)
+    # "X (also Y)" that lost its "(also": "armourer armorer)", "the wind)"; the word is the longest known one
+    # at the start
+    pre, post = h[:cut].strip(), h[cut + 1:].strip()
+    front = pre.split(",")[0].split()
+    if len(front) > 1 and front[0].lower() == "the":
+        front = front[1:]
+    base = next((" ".join(front[:n]) for n in range(len(front), 0, -1) if headword_key(" ".join(front[:n])) in known), pre)
+    # after the bracket: a usage pattern ("(on sth)", "sb/sth (to sb)", "oneself"), or another form of the word
+    pattern = post if re.match(r"\(|sb\b|sth\b|oneself\b", post) else ""
+    if pattern.startswith("(") and pattern.endswith(")") and pattern.count("(") == 1:
+        pattern = pattern[1:-1].strip()
+    return base, pattern
+
+
 def myanmar_words():
     seen, words = set(), []
     for path in [ROOT / "myordbok/docs/orth/common.csv", ROOT / "data/mymr/words"]:
@@ -340,7 +460,10 @@ def english_entries():
     for headword, pos, definition in db.execute("select display_headword, pos, definition from entries order by id"):
         if not headword or not definition:
             continue
-        base, pattern = split_headword(headword)
+        head = fix_headword(headword)
+        if head is None and not rows:
+            continue
+        base, pattern = head or (rows[-1][0], rows[-1][1][2])  # the end of the row before's headword: its word
         if definition.strip() == LOST_MARK and base.lower() in LOST_MARK_MEANING:
             definition = LOST_MARK_MEANING[base.lower()]
         item = field(clean(definition))
@@ -687,8 +810,14 @@ def written_senses():
     for line in NEW_WORK.read_text(encoding="utf-8").splitlines():
         t = line.split("\t")
         if t[0] == "E":
-            key = t[1].lower()
-            out.setdefault(key, (t[1], []))
+            # a headword taken from AKK as it was broken ("callsbin [", "the Diaspora)"), put right as AKK's own
+            head, word = fix_headword(t[1]), t[1]
+            if head is None and key is not None:
+                continue  # the end of the headword before
+            if head and head != split_headword(" ".join(t[1].split())):
+                word = f"{head[0]} ({head[1]})" if head[1] else head[0]
+            key = word.lower()
+            out.setdefault(key, (word, []))
         elif t[0] in ("D", "F") and key is not None:
             line = fix_garbled(line)
             if t[0] == "D" and not line.split("\t")[4].strip():
