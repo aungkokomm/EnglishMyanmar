@@ -672,7 +672,7 @@ mod tests {
         assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 28_455, "from the CMU Pronouncing Dictionary");
         assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 37_503);
         assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_547);
-        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 65_613);
+        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 65_610);
         assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_803);
         assert_eq!(details.iter().filter(|d| !d.antonyms.is_empty()).count(), 3_811);
         assert_eq!(details.iter().filter(|d| !d.phrases.is_empty()).count(), 6_880);

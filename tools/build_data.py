@@ -158,10 +158,15 @@ GARBLED_WORDS = {"ကမေဿဘကမ္ဘာ": "ကမ္ဘာကမ္ဘ�
 ASAT_GARBLED = re.compile("(?<=[ါာ])ှ")
 # and ္ for ဿ: ဒ္နိကဗေဒ for ဒဿနိကဗေဒ (no word stacks န under ဒ), အလဟ္နေ for အလဟဿနေ
 LOST_GREAT_SA = {"ဒ္န": "ဒဿန", "အလဟ္န": "အလဟဿန", "ဝ္နေ္တရာ": "ဝေဿန္တရာ"}
+# and ္တဇ္တ for a mark it lost, alone as a meaning ("လုပ်ရပ်|္တဇ္တ|ဥပဒေ") or in front of one; it reads as
+# nothing and goes, but for psychic and psychical, where it was စိတ္တဇ
+LOST_MARK = "္တဇ္တ"
+LOST_MARK_MEANING = {"psychic": "စိတ္တဇ", "psychical": "စိတ္တဇ"}
 
 
 def fix_stacking(s):
     """The stacked consonants (and asats) that a bad Zawgyi conversion turned into ဿ (and ှ), put back."""
+    s = s.replace(LOST_MARK, "")
     s = ASAT_GARBLED.sub("်", s)
     if "္န" in s:
         for bad, good in LOST_GREAT_SA.items():
@@ -276,6 +281,8 @@ def english_entries():
             continue
         base, pattern = split_headword(headword)
         e = entries.setdefault(base.lower(), {"word": base, "senses": collections.OrderedDict()})
+        if definition.strip() == LOST_MARK and base.lower() in LOST_MARK_MEANING:
+            definition = LOST_MARK_MEANING[base.lower()]
         item = field(clean(definition))
         if not item:
             continue
@@ -612,7 +619,10 @@ def written_senses():
             key = t[1].lower()
             out.setdefault(key, (t[1], []))
         elif t[0] in ("D", "F") and key is not None:
-            out[key][1].append(fix_stacking(line))
+            line = fix_stacking(line)
+            if t[0] == "D" and not line.split("\t")[4].strip():
+                continue  # its only meaning was the lost mark (best, billow, block: near duplicates)
+            out[key][1].append(line)
     return out
 
 
