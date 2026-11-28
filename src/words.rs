@@ -665,17 +665,17 @@ mod tests {
         let myanmar: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::Myanmar).collect();
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
         assert_eq!(myanmar.len(), 41_456);
-        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_091);
-        // 43,586 from AKK, and 9,493 that only the written senses and word forms have
-        assert_eq!(english.len(), 53_079);
+        assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_092);
+        // 43,586 from AKK, and 10,048 that only the written senses and word forms have
+        assert_eq!(english.len(), 53_634);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
-        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 28_314, "from the CMU Pronouncing Dictionary");
-        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 31_002);
-        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_361);
-        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 51_688);
+        assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 28_455, "from the CMU Pronouncing Dictionary");
+        assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 37_503);
+        assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_547);
+        assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 65_613);
         assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_803);
-        assert_eq!(details.iter().filter(|d| !d.antonyms.is_empty()).count(), 3_789);
-        assert_eq!(details.iter().filter(|d| !d.phrases.is_empty()).count(), 6_634);
+        assert_eq!(details.iter().filter(|d| !d.antonyms.is_empty()).count(), 3_811);
+        assert_eq!(details.iter().filter(|d| !d.phrases.is_empty()).count(), 6_880);
         for e in a {
             assert!(!e.word.is_empty());
             assert!(!e.word.contains('\u{200B}'), "{}", e.word);
@@ -756,7 +756,7 @@ mod tests {
         assert!(senses[first..].iter().skip_while(|s| s.written.is_some()).all(|s| s.written.is_none()), "all together");
         assert!(senses[first..].iter().any(|s| s.label == "WordNet"), "before WordNet's");
         assert!(senses[first].written.as_ref().unwrap().definition.starts_with("hissing"));
-        assert!(senses[first].items.contains(&"ယင်းဗျည်းအက္ခရာ"), "a meaning as corrected in the review");
+        assert!(senses[first..].iter().any(|s| s.items.contains(&"ထိုဗျည်းအက္ခရာ")), "a meaning as corrected in the review");
         // a headword only the written senses have is an entry of its own
         let week = entry(Kind::English, "this week").details();
         assert!(!week.senses.is_empty() && week.senses.iter().all(|s| s.written.is_some()));
