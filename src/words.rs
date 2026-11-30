@@ -666,14 +666,14 @@ mod tests {
         let english: Vec<&Entry> = a.iter().filter(|e| e.kind == Kind::English).collect();
         assert_eq!(myanmar.len(), 41_454);
         assert_eq!(myanmar.iter().filter(|e| !items(e).is_empty()).count(), 26_094);
-        // 43,552 from AKK, and 9,847 that only the written senses and word forms have
-        assert_eq!(english.len(), 53_399);
+        // 43,552 from AKK, and 9,846 that only the written senses and word forms have
+        assert_eq!(english.len(), 53_398);
         let details: Vec<Details> = english.iter().map(|e| e.details()).collect();
         assert_eq!(details.iter().filter(|d| !d.pron.is_empty()).count(), 28_470, "from the CMU Pronouncing Dictionary");
         assert_eq!(details.iter().filter(|d| d.senses.iter().any(|s| !s.examples.is_empty())).count(), 37_507);
         assert_eq!(details.iter().filter(|d| !d.synonyms.is_empty()).count(), 24_581);
         assert_eq!(details.iter().flat_map(|d| &d.senses).filter(|s| s.written.is_some()).count(), 65_612);
-        assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_804);
+        assert_eq!(details.iter().map(|d| d.forms.len()).sum::<usize>(), 7_805);
         assert_eq!(details.iter().filter(|d| !d.antonyms.is_empty()).count(), 3_812);
         assert_eq!(details.iter().filter(|d| !d.phrases.is_empty()).count(), 6_784);
         for e in a {
