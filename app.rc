@@ -2,8 +2,8 @@
 1 ICON "app.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,14,1,0
-PRODUCTVERSION 1,14,1,0
+FILEVERSION 1,14,2,0
+PRODUCTVERSION 1,14,2,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -13,8 +13,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "English ⇄ Myanmar"
       VALUE "ProductName", "English ⇄ Myanmar"
-      VALUE "FileVersion", "1.14.1"
-      VALUE "ProductVersion", "1.14.1"
+      VALUE "FileVersion", "1.14.2"
+      VALUE "ProductVersion", "1.14.2"
       VALUE "OriginalFilename", "EnglishMyanmar.exe"
     END
   END
