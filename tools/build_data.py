@@ -327,6 +327,22 @@ HEADWORD_FIXES = {
     "ek¥aktMu;m¥a;®Pc.“p^;eqa qK¥çoic ; g¨biman \" pirms \"": ("pyramid", ""),
     "the Metropolitan Police n [ Gp ]": ("the Metropolitan Police", ""),
 }
+# words run together, or a hyphen's space and a lost word, in AKK headwords: civildefence, Par- kinsonism
+HEADWORD_WORDS = {
+    "capfits": "cap fits", "CapeColoured": "Cape Coloured", "certifiedcheque": "certified cheque",
+    "civildefence": "civil defence", "offcolour": "off colour", "comeabout": "come about",
+    "commercialtraveller": "commercial traveller", "costumejewellery": "costume jewellery", "curryfavour": "curry favour",
+    "hangtogether": "hang together", "anhonour": "an honour", "theidentical": "the identical", "jumpfrom": "jump from",
+    "puppylove": "puppy love", "Par- kinsonism": "Parkinsonism", "tarmac- adam": "tarmacadam",
+    "common- husband ns": "common-law husband", "common- wife": "common-law wife", "spectro- comb form": "spectro-",
+}
+HEADWORD_WORDS_RE = re.compile("|".join(r"\b%s(?!\w)" % re.escape(k) for k in sorted(HEADWORD_WORDS, key=len, reverse=True)))
+# a space on one side of a hyphen ("call- girl", "cheque -book"; not "pre- and post-"), and "capitalize -ise",
+# AKK's note that -ise is spelt too
+HYPHEN_SPACE = re.compile(r"(?<=\w) -(?=\w)|(?<=\w)- (?!and\b|or\b)(?=\w)")
+ISE_NOTE = re.compile(r"[,\s]+-is(?:e|ed|ing|ation)$")
+# a stray slash after a word: "hedge/ (against sth)", "spread/ sth (out)" (not "bring/ get sth", a choice)
+STRAY_SLASH = re.compile(r"(?<=\w)/\s*(?=\(|$)|^(?!(?:sb|sth)/)([\w-]+)/\s*(?=(?:sb|sth|[AB])(?![\w'’]))")
 # "look up tsb", "walk intsth/sb": to and into that lost their o
 LOST_O = [(re.compile(r"\bt(sb|sth)\b"), r"to \1"), (re.compile(r"\bint(sb|sth)\b"), r"into \1")]
 # a grammar code in a headword: "quarters [pl]", "crudity [", "commencement [UCusu ]"
@@ -398,7 +414,12 @@ def fix_headword(h):
     h = re.sub(r"\bhristmas", "Christmas", GRAMMAR_CODE.sub("", h)).strip().replace("´", "'")  # hristmas cake: its C went with a code
     for lost, put in LOST_O:
         h = lost.sub(put, h)
+    h = HEADWORD_WORDS_RE.sub(lambda m: HEADWORD_WORDS[m.group(0)], h)
+    h = HYPHEN_SPACE.sub("-", ISE_NOTE.sub("", h))
     h = re.sub(r"[A-Za-z']+", lambda m: unglue(m.group(0), words), h)
+    h = STRAY_SLASH.sub(lambda m: (m.group(1) or "") + " ", h)
+    # a stray comma, with the part of speech before it: "bowler hat,", "good-for-nothing n,"
+    h = " ".join(re.sub(r"(?:\s+(?:n|adj|adv|prep|v))?,\s*(?=\(|$)", " ", h).split())
     depth, cut = 0, None
     for k, c in enumerate(h):
         depth += (c == "(") - (c == ")")
