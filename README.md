@@ -5,6 +5,7 @@ Myanmar and see its meanings, pronunciation and examples. No internet, no ads,
 no account.
 
 <img width="584" height="481" alt="image" src="https://github.com/user-attachments/assets/6aa95ad0-9ed6-46d4-ba3b-538a3d5c1060" />
+<img width="589" height="1194" alt="viber_image_2026-12-06_19-52-04-757" src="https://github.com/user-attachments/assets/76c5b6df-f7a5-426b-8f59-0b5f07b28111" />
 
 
 ## Features
