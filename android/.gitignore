@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# signing key - never commit
+app/release-keystore.jks
+
+# prebuilt native libraries - regenerate with build-rust.ps1
+app/src/main/jniLibs/
+
+# rust build output
+rust/target/
+rust/Cargo.lock

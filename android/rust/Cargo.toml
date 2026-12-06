@@ -1,0 +1,23 @@
+[package]
+name = "english-myanmar-android"
+version = "1.15.2"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "englishmyanmar"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+miniz_oxide = "0.9"
+
+[build-dependencies]
+miniz_oxide = "0.9"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
