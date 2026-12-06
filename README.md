@@ -30,6 +30,8 @@ Windows 10 or 11, 64-bit. Take `EnglishMyanmar-<version>.exe` from
 [Releases](https://github.com/aungkokomm/EnglishMyanmar/releases) and run it.
 There is no installer: the file is the app.
 
+Android 8.0+. Take `EnglishMyanmar-<version>.apk` from the [Android release](https://github.com/aungkokomm/EnglishMyanmar/releases/tag/android-v1.15.2) and install it. Same dictionary, same search — no internet, no ads, no account.
+
 ## Keyboard Shortcuts
 
 English ⇄ Myanmar Dictionary includes convenient keyboard shortcuts to make everyday use faster and easier.
