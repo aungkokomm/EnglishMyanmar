@@ -2329,6 +2329,12 @@ unsafe fn create(entries: Vec<Entry>, store: Store) -> HWND {
         lpfnWndProc: Some(wnd_proc),
         hInstance: inst,
         hIcon: LoadIconW(inst, 1 as _),
+        // The small icon is its own frame, not the 32 px one scaled down.
+        hIconSm: {
+            let mut small = null_mut();
+            LoadIconMetric(inst, 1 as _, LIM_SMALL, &mut small);
+            small
+        },
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
         lpszClassName: class.as_ptr(),
         ..zeroed()
