@@ -4,6 +4,9 @@ An offline English–Myanmar dictionary for Windows. Type a word in English or i
 Myanmar and see its meanings, pronunciation and examples. No internet, no ads,
 no account.
 
+<img width="584" height="481" alt="image" src="https://github.com/user-attachments/assets/6aa95ad0-9ed6-46d4-ba3b-538a3d5c1060" />
+
+
 ## Features
 
 - Looks up in both directions: English headwords and Myanmar words, in one box.
