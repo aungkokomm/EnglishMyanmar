@@ -30,6 +30,19 @@ Windows 10 or 11, 64-bit. Take `EnglishMyanmar-<version>.exe` from
 [Releases](https://github.com/aungkokomm/EnglishMyanmar/releases) and run it.
 There is no installer: the file is the app.
 
+## Keyboard Shortcuts
+
+Myanmar Spelling includes convenient keyboard shortcuts to make everyday use faster and easier.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl + T` | Toggle Always on Top |
+| `Ctrl + +` | Increase Text Size |
+| `Ctrl + -` | Decrease Text Size |
+| `Ctrl + Alt + D` | Bring Application to Foreground |
+| `F1` | Open About |
+
+
 ## Sources 
 
 | Source | What it gives |
