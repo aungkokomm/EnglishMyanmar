@@ -66,6 +66,8 @@ const DETAIL_CLASS: &str = "EnglishMyanmarDictionaryDetail";
 /// The name was English Myanmar Dictionary until 1.7.0; CLASS, the mutex and the
 /// %APPDATA% folder keep it, so an older copy still finds and hands over to a newer one.
 const TITLE: &str = "English \u{21C4} Myanmar";
+/// Where the app is published, linked at the end of the About.
+const HOME: &str = "https://github.com/aungkokomm/EnglishMyanmar";
 const WM_APP_FOCUS: u32 = WM_APP + 1;
 /// Sent by a second copy of the app: show yourself instead.
 const WM_APP_SHOW: u32 = WM_APP + 2;
@@ -1124,6 +1126,7 @@ impl App {
         }
 
         y += section("This app", y);
+        y += self.links(hdc, &["github.com/aungkokomm/EnglishMyanmar"], "", left, y, right, top, |_| Action::Open(HOME));
         y += text(self.fonts.body, SECONDARY, "Made by Aung Ko Ko. MIT licence.", y);
         y + self.s(16) - top
     }
@@ -2958,7 +2961,8 @@ mod tests {
             assert_eq!(with(|a| (a.about, a.selected)).unwrap(), (true, -1));
             let pages: Vec<&str> =
                 with(|a| a.spans.borrow().iter().filter_map(|s| if let Action::Open(u) = s.action { Some(u) } else { None }).collect()).unwrap();
-            assert_eq!(pages.len(), 7);
+            assert_eq!(pages.len(), 8);
+            assert!(pages.iter().any(|p| p.contains("aungkokomm/EnglishMyanmar")));
             assert!(pages.iter().any(|p| p.contains("aungkokomm")) && pages.iter().any(|p| p.contains("myordbok")) && pages.iter().any(|p| p.contains("wordnet")));
             assert!(pages.iter().any(|p| p.contains("wordfreq")) && pages.iter().any(|p| p.contains("cmudict")));
             assert!(pages.iter().any(|p| p.contains("kaikki")) && pages.iter().any(|p| p.contains("Rabbit")));
