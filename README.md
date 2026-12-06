@@ -32,7 +32,7 @@ There is no installer: the file is the app.
 
 ## Keyboard Shortcuts
 
-Myanmar Spelling includes convenient keyboard shortcuts to make everyday use faster and easier.
+English ⇄ Myanmar Dictionary includes convenient keyboard shortcuts to make everyday use faster and easier.
 
 | Shortcut | Action |
 |---|---|
