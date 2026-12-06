@@ -59,3 +59,6 @@ Both need `data/dictionary.txt`; the build embeds it, compressed, into the exe.
 
 The app is MIT licensed; see [LICENSE](LICENSE). The dictionary data keeps the
 licences of its sources, listed in the app's About page (F1).
+
+
+<p align="center"><sub>MIT licensed · © 2026 Aung Ko Ko · <a href="https://aungkokomm.github.io/">more of my apps</a></sub></p>
