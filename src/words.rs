@@ -636,6 +636,131 @@ fn align(q: &[char], w: &[char], limit: u32, t: &Classes, grid: &mut Vec<u32>) -
     Some(Alignment { cost, start: j, end, diff })
 }
 
+/// The heading over the written senses: AKK's meanings with English definitions and examples.
+pub const WRITTEN: &str = "Definitions";
+
+/// "(colloquial) inner parts (of clock, radio, etc.)" is a meaning with notes in it.
+pub fn is_note(item: &str) -> bool {
+    let mut depth = 0;
+    for (n, c) in item.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 && n + 1 < item.len() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    item.starts_with('(') && item.ends_with(')')
+}
+
+/// How common an English word is, from wordfreq's Zipf frequency times ten.
+pub fn how_common(common: u8) -> &'static str {
+    match common {
+        40.. => "very common",
+        30..=39 => "common",
+        20..=29 => "less common",
+        _ => "rare",
+    }
+}
+
+/// The source a sense is labelled with, shown above it; empty for the main source,
+/// whose label is a usage pattern.
+pub fn source(sense: &Sense) -> &'static str {
+    if sense.written.is_some() {
+        WRITTEN
+    } else if matches!(sense.label, "WordNet" | "Wiktionary" | "SaiDict") {
+        sense.label
+    } else {
+        ""
+    }
+}
+
+/// The caption over a run of senses: their source and part of speech.
+pub fn group_name(from: &str, pos: &str) -> String {
+    match (from, pos) {
+        ("", pos) => pos.to_string(),
+        (from, "") => from.to_string(),
+        (from, pos) => format!("{from}  \u{00B7}  {pos}"),
+    }
+}
+
+/// A sense's usage pattern and labels, which share its first line: "at sth  ·  informal".
+pub fn sense_pattern(sense: &Sense) -> String {
+    match &sense.written {
+        Some(w) => [sense.label, w.labels].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  \u{00B7}  "),
+        None if source(sense).is_empty() => sense.label.to_string(),
+        None => String::new(),
+    }
+}
+
+/// A sense as plain text, a line for each thing the detail pane shows of it: its pattern,
+/// meanings, notes, definition and examples.
+pub fn sense_lines(sense: &Sense, english: bool) -> Vec<String> {
+    let comma = if english { "\u{104A} " } else { ", " };
+    let (notes, meanings): (Vec<&str>, Vec<&str>) = sense.items.iter().partition(|i| is_note(i));
+    let mut lines = vec![sense_pattern(sense), meanings.join(if source(sense) == "WordNet" { "; " } else { comma }), notes.join(comma)];
+    match &sense.written {
+        Some(w) => lines.extend([w.definition, sense.examples.first().copied().unwrap_or(""), w.example_mm].map(String::from)),
+        None => lines.extend(sense.examples.iter().map(|s| s.to_string())),
+    }
+    lines.retain(|l| !l.is_empty());
+    lines
+}
+
+/// An entry as plain text for the clipboard, laid out as the detail pane shows it: the word and
+/// its pronunciation, its word forms, its senses numbered under each part of speech, then its
+/// opposites and synonyms.
+pub fn entry_text(word: &str, english: bool, d: &Details) -> String {
+    let comma = if english { "\u{104A} " } else { ", " };
+    let mut out = vec![if d.pron.is_empty() { word.to_string() } else { format!("{word}  {}", d.pron) }];
+    for form in &d.forms {
+        out.push(String::new());
+        if !form.pos.is_empty() {
+            out.push(form.pos.to_string());
+        }
+        out.push(format!("{} of {}", form.kind, form.headword));
+        if !form.items.is_empty() {
+            out.push(form.items.join(comma));
+        }
+    }
+    let mut group = None;
+    let (mut number, mut numbered) = (0, false);
+    for (k, sense) in d.senses.iter().enumerate() {
+        let from = source(sense);
+        if group != Some((from, sense.pos)) {
+            let same = |s: &&Sense| (source(s), s.pos) == (from, sense.pos);
+            numbered = d.senses[k..].iter().take_while(same).count() > 1;
+            out.push(String::new());
+            let name = group_name(from, sense.pos);
+            if !name.is_empty() {
+                out.push(name);
+            }
+            group = Some((from, sense.pos));
+            number = 0;
+        }
+        number += 1;
+        for (n, line) in sense_lines(sense, english).into_iter().enumerate() {
+            out.push(match (numbered, n) {
+                (true, 0) => format!("{number}. {line}"),
+                (true, _) => format!("   {line}"),
+                (false, _) => line,
+            });
+        }
+    }
+    for (name, groups) in [("Opposites", &d.antonyms), ("Synonyms", &d.synonyms)] {
+        if !groups.is_empty() {
+            out.push(String::new());
+            out.push(name.to_string());
+            out.extend(groups.iter().map(|(pos, words)| format!("{pos}: {}", words.join(", "))));
+        }
+    }
+    out.join("\r\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
