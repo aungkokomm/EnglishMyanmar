@@ -30,7 +30,7 @@ Windows 10 or 11, 64-bit. Take `EnglishMyanmar-<version>.exe` from
 [Releases](https://github.com/aungkokomm/EnglishMyanmar/releases) and run it.
 There is no installer: the file is the app.
 
-## Where the words come from
+## Sources 
 
 | Source | What it gives |
 |---|---|
