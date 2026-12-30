@@ -1,5 +1,7 @@
 # English ⇄ Myanmar Dictionary
 
+[![Downloads](https://img.shields.io/github/downloads/aungkokomm/EnglishMyanmar/total?label=Downloads&logo=github)](https://github.com/aungkokomm/EnglishMyanmar/releases)
+
 An offline English–Myanmar dictionary for Windows and Android. Type a word in English or in
 Myanmar and see its meanings, pronunciation and examples. No internet, no ads,
 no account.
